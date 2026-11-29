@@ -7,6 +7,10 @@
   "runner": "github-actions",
   "timeoutSeconds": 300,
 
+  "schedule": {
+    "slotMinutes": 5
+  },
+
   "cliFlags": ["--safe-mode", "--no-session-persistence", "--disable-slash-commands"],
   "systemPrompt": "You are answering one self-contained reasoning question. Work it out yourself. Do not ask questions back.",
 

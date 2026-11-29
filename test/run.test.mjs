@@ -18,19 +18,20 @@ const config = {
   peak: { days: [1, 2, 3, 4, 5], startHourUtc: 13, endHourUtc: 21 },
 };
 
-function reading(mode) {
+function reading(mode, extraArgs = ['--all']) {
   const dir = mkdtempSync(join(tmpdir(), 'sundial-'));
   const suite = buildSuite(config);
   writeFileSync(join(dir, 'config.json'), JSON.stringify(config));
   writeFileSync(join(dir, 'answers.json'), JSON.stringify(Object.fromEntries(suite.tasks.map((t) => [t.prompt, t.answer]))));
-  const res = spawnSync('node', [join(ROOT, 'probe/run.mjs'), '--config', join(dir, 'config.json'), '--out', join(dir, 'runs')], {
+  const res = spawnSync('node', [join(ROOT, 'probe/run.mjs'), '--config', join(dir, 'config.json'), '--out', join(dir, 'runs'), ...extraArgs], {
     encoding: 'utf8',
     env: { PATH: process.env.PATH, SUNDIAL_CLI: join(ROOT, 'test/mock-claude.mjs'), MOCK_MODE: mode, MOCK_ANSWERS: join(dir, 'answers.json'), MOCK_ARGV_LOG: join(dir, 'argv.log') },
   });
   const files = readdirSync(join(dir, 'runs'));
+  if (!files.length && !extraArgs.includes('--all')) return { res, rows: [], argv: [], suite, dir };
   const rows = files.flatMap((f) => readFileSync(join(dir, 'runs', f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
   const argv = readFileSync(join(dir, 'argv.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  return { res, rows, argv, suite };
+  return { res, rows, argv, suite, dir };
 }
 
 test('a reading asks every question once and grades it', () => {
@@ -66,11 +67,21 @@ test('a wrong answer is recorded as wrong, not as a failure', () => {
   assert.ok(rows.every((r) => r.status === 'answered' && r.ok === false));
 });
 
-test('a plan limit stops the reading early without failing the job', () => {
+test('a plan limit stops the run early without failing the job', () => {
   const { res, rows } = reading('limit');
   assert.equal(rows.length, 2);
   assert.ok(rows.every((r) => r.status === 'limit' && r.ok === null));
-  assert.equal(res.status, 1); // nothing answered
+  assert.equal(res.status, 0);
+});
+
+test('a rolling run asks only what is due in this slot', () => {
+  const dueAt = (minute) => Math.min(4, Math.ceil(((Math.floor(minute / 5) + 1) / 12) * 4));
+  const before = dueAt(new Date().getUTCMinutes());
+  const { res, rows } = reading('right', []);
+  const after = dueAt(new Date().getUTCMinutes());
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(rows.length === before || rows.length === after, `asked ${rows.length}, expected ${before} or ${after}`);
+  assert.equal(new Set(rows.map((r) => r.task)).size, rows.length);
 });
 
 test('a sign-in failure stops at once with exit code 2', () => {

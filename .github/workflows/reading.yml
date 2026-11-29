@@ -1,18 +1,19 @@
-name: Hourly reading
+name: Reading
 
-# Every hour: ask Claude the question set, save the answers, rebuild the
-# summary and publish the site. A push that changes the site republishes it
-# without taking a reading.
+# Every five minutes: ask Claude the question that is due, save the answer,
+# rebuild the summary and publish the site. Each question in the set is asked
+# once an hour. A push that changes the site republishes it without a probe.
 
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - "site/**"
       - "scripts/**"
+      - "probe/**"
       - "sundial.config.json"
 
 permissions:
@@ -27,7 +28,7 @@ concurrency:
 jobs:
   reading:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -39,52 +40,49 @@ jobs:
           node-version: 22
 
       - name: Check the code
-        id: check
+        if: github.event_name == 'push'
         run: npm test
 
       - name: Install Claude Code
         if: github.event_name != 'push'
         run: npm install -g @anthropic-ai/claude-code
 
-      # Signs in with the Claude plan's own token, so a reading draws on the
+      # Signs in with the Claude plan's own token, so a probe draws on the
       # plan's usage allowance and adds no API bill.
-      - name: Take the reading
+      - name: Ask what is due
         if: github.event_name != 'push'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           DISABLE_AUTOUPDATER: "1"
         run: node probe/run.mjs
 
-      - name: Read Anthropic's status feed
-        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
-        run: node scripts/fetch-status.mjs
-
-      - name: Build the summary
-        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
-        run: node scripts/aggregate.mjs
-
+      # Only the answer log is committed. The summary is rebuilt from it on
+      # every run and published with the site.
       - name: Save the answers
-        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        if: github.event_name != 'push'
         run: |
           git config user.name "sundial"
           git config user.email "sundial@users.noreply.github.com"
-          git add data site/data
+          git add data/runs
           if git diff --cached --quiet; then
             echo "Nothing new to save."
           else
-            git commit -m "reading $(date -u +%Y-%m-%dT%H:%MZ)"
-            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git commit -m "answers $(date -u +%Y-%m-%dT%H:%MZ)"
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
 
+      - name: Read Anthropic's status feed
+        run: node scripts/fetch-status.mjs
+
+      - name: Build the summary
+        run: node scripts/aggregate.mjs
+
       - uses: actions/configure-pages@v6
-        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
 
       - uses: actions/upload-pages-artifact@v5
-        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
         with:
           path: site
 
       - id: deploy
-        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
         uses: actions/deploy-pages@v5

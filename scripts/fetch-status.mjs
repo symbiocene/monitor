@@ -24,6 +24,10 @@ export function shapeStatus(host, summary, incidents, now = new Date()) {
     url: summary?.page?.url || host,
     indicator: summary?.status?.indicator ?? null,
     description: summary?.status?.description ?? null,
+    components: (summary?.components ?? [])
+      .filter((c) => !c.group)
+      .slice(0, 12)
+      .map((c) => ({ name: String(c.name ?? '').slice(0, 60), status: c.status ?? 'unknown' })),
     incidents: (incidents?.incidents ?? [])
       .filter((i) => new Date(i.started_at || i.created_at).getTime() >= since)
       .map((i) => ({

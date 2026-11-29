@@ -9,7 +9,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "probe": "node probe/run.mjs",
+    "probe": "node probe/run.mjs --all",
+    "probe:slot": "node probe/run.mjs",
     "probe:dry": "node probe/run.mjs --dry-run",
     "calibrate": "node probe/calibrate.mjs",
     "status": "node scripts/fetch-status.mjs",

@@ -5,166 +5,109 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Claude Sundial</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="description" content="An independent hourly reading of Claude. Does answer quality or speed change with the time of day?">
+<meta name="description" content="An independent monitor of Claude. Does answer quality or speed change with the time of day?">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..700,0..100,0..1;1,9..144,300..700,0..100,0..1&family=Jost:wght@300..600&family=DM+Mono:wght@300;400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <!--page-->
-<div class="bench" aria-hidden="true"></div>
-
-<header class="top wrap">
-  <a class="mark" href="#top" aria-label="Sundial, top of page">
-    <svg viewBox="0 0 40 40" aria-hidden="true">
-      <defs>
-        <linearGradient id="mark-brass" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#f8e0a0"/><stop offset=".5" stop-color="#d59a3c"/><stop offset="1" stop-color="#8a5c20"/>
-        </linearGradient>
-      </defs>
-      <path d="M4 28a16 16 0 0 1 32 0" fill="none" stroke="url(#mark-brass)" stroke-width="2.4" stroke-linecap="round"/>
-      <path d="M20 28 31 9v19z" fill="url(#mark-brass)"/>
-      <path d="M2 33h36" stroke="url(#mark-brass)" stroke-width="2.4" stroke-linecap="round"/>
-      <path d="M8.7 16.7l2 2M20 7v3M4.6 22.4l2.7.9" stroke="url(#mark-brass)" stroke-width="1.6" stroke-linecap="round"/>
-    </svg>
-    <span>Sundial</span>
-  </a>
-  <p class="unofficial">An independent reading of Claude. Not affiliated with Anthropic.</p>
+<header class="status" id="top">
+  <div class="wrap status-in">
+    <a class="brand" href="#top" aria-label="Sundial, top of page"><span class="brand-mark" aria-hidden="true"></span>SUNDIAL</a>
+    <span class="brand-sub">Independent Claude monitor</span>
+    <span class="live" id="live" title=""><i class="live-dot" aria-hidden="true"></i><b id="live-word">LOADING</b></span>
+    <dl class="clocks">
+      <div><dt>UTC</dt><dd id="c-utc">--:--:--</dd></div>
+      <div><dt id="c-next-name">Next probe</dt><dd id="c-next">--:--</dd></div>
+      <div><dt>Last answer</dt><dd id="c-last">--</dd></div>
+    </dl>
+  </div>
 </header>
 
 <div class="wrap" id="sample-banner" hidden>
-  <div class="sample" role="note">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10v5M12 17.6v.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-    <p><strong>Sample data.</strong> Every number on this page is simulated to show how Sundial will look. No real reading has been taken yet.</p>
-  </div>
+  <p class="sample" role="note"><b>SAMPLE DATA</b> Every number here is simulated, and the stream is sped up to show how live updates look. No real reading has been taken yet.</p>
 </div>
 
-<div class="bar-holder">
-  <div class="wrap">
-    <div class="bar" role="group" aria-label="Choose what every chart shows">
-      <div class="ctl">
-        <span class="ctl-name" id="lbl-model">Model</span>
-        <div class="seg" id="ctl-model" role="group" aria-labelledby="lbl-model"></div>
-      </div>
-      <div class="ctl">
-        <span class="ctl-name" id="lbl-metric">Reading</span>
-        <div class="seg" id="ctl-metric" role="group" aria-labelledby="lbl-metric"></div>
-      </div>
-      <div class="ctl">
-        <span class="ctl-name" id="lbl-clock">Clock</span>
-        <div class="seg" id="ctl-clock" role="group" aria-labelledby="lbl-clock"></div>
-      </div>
-    </div>
-  </div>
+<div class="wrap filters" role="group" aria-label="Choose what every chart shows">
+  <div class="ctl"><span class="ctl-name" id="lbl-model">Model</span><div class="seg" id="ctl-model" role="group" aria-labelledby="lbl-model"></div></div>
+  <div class="ctl"><span class="ctl-name" id="lbl-range">Range</span><div class="seg" id="ctl-range" role="group" aria-labelledby="lbl-range"></div></div>
+  <div class="ctl"><span class="ctl-name" id="lbl-clock">Clock</span><div class="seg" id="ctl-clock" role="group" aria-labelledby="lbl-clock"></div></div>
+  <p class="unofficial">Not affiliated with Anthropic</p>
 </div>
 
-<main class="wrap" id="top">
+<main class="wrap grid">
 
-  <section class="hero">
-    <div class="hero-text">
-      <p class="eyebrow" id="eyebrow">Loading the latest reading</p>
-      <h1>Does Claude think better <em>while the world sleeps?</em></h1>
-      <p class="verdict" id="verdict"></p>
-      <p class="verdict-note" id="verdict-note"></p>
+  <section class="panel span-12 finding" aria-labelledby="finding-h">
+    <div class="finding-text">
+      <h1 class="ph-title" id="finding-h">Finding: peak hours against quiet hours</h1>
+      <p class="finding-line" id="finding-line">Loading the latest readings.</p>
+      <p class="finding-note" id="finding-note"></p>
     </div>
-
-    <figure class="dial-wrap">
-      <div class="dial" id="dial" tabindex="0" role="img" aria-label="Twenty-four hour dial">
-        <div class="bezel"></div>
-        <svg id="dial-svg" viewBox="0 0 500 500" aria-hidden="true"></svg>
-        <div class="readout" id="readout" aria-live="polite">
-          <span class="readout-label" id="ro-label"></span>
-          <span class="readout-value" id="ro-value"></span>
-          <span class="readout-sub" id="ro-sub"></span>
-        </div>
-      </div>
-      <figcaption class="key" id="dial-key"></figcaption>
-    </figure>
+    <div class="deltas" id="deltas"></div>
   </section>
 
-  <section class="plate tiles" aria-label="The last 24 hours">
-    <div class="tile">
-      <p class="label">Right answers, last 24 hours</p>
-      <p class="tile-value" id="t-acc">–</p>
-      <p class="tile-note" id="t-acc-note"></p>
-    </div>
-    <div class="tile">
-      <p class="label">Speed, last 24 hours</p>
-      <p class="tile-value" id="t-speed">–</p>
-      <p class="tile-note" id="t-speed-note"></p>
-    </div>
-    <div class="tile">
-      <p class="label">Questions answered, last 24 hours</p>
-      <p class="tile-value" id="t-up">–</p>
-      <p class="tile-note" id="t-up-note"></p>
-    </div>
-    <div class="tile">
-      <p class="label">Anthropic's own status page</p>
-      <p class="tile-status" id="t-status">–</p>
-      <p class="tile-note" id="t-status-note"></p>
+  <section class="span-12 kpis" id="kpis" role="group" aria-label="Last 24 hours. Choose a reading to chart."></section>
+
+  <section class="panel span-8" aria-labelledby="series-h">
+    <header class="ph"><h2 class="ph-title" id="series-h">Over time</h2><span class="ph-meta" id="series-meta"></span></header>
+    <div class="chart" id="series"></div>
+    <div class="key" id="series-key"></div>
+  </section>
+
+  <section class="panel span-4 feed-panel" aria-labelledby="feed-h">
+    <header class="ph"><h2 class="ph-title" id="feed-h">Answer feed</h2><span class="ph-meta" id="feed-meta"></span></header>
+    <div class="feed-scroll" tabindex="0" role="region" aria-labelledby="feed-h">
+      <table class="feed" id="feed"></table>
     </div>
   </section>
 
-  <section class="plate" aria-labelledby="week-h">
-    <header class="plate-head">
-      <h2 id="week-h">The week, hour by hour</h2>
-      <p id="week-sub"></p>
-    </header>
-    <div class="heat-scroll">
-      <div class="heat" id="heat" tabindex="0" role="img" aria-label="Hour of the week grid"></div>
+  <section class="panel span-8" aria-labelledby="week-h">
+    <header class="ph"><h2 class="ph-title" id="week-h">Hour of day and day of week</h2><span class="ph-meta" id="week-meta"></span></header>
+    <div class="week-scroll">
+      <div class="week" id="week">
+        <div class="profile" id="profile" role="img"></div>
+        <div class="heat" id="heat" tabindex="0" role="img"></div>
+      </div>
     </div>
-    <div class="key" id="heat-key"></div>
+    <div class="key" id="week-key"></div>
     <details class="table-view">
-      <summary>Show the hours as a table</summary>
-      <div class="table-scroll"><table id="hours-table"></table></div>
+      <summary>Hours as a table</summary>
+      <div class="table-scroll"><table class="data" id="hours-table"></table></div>
     </details>
   </section>
 
-  <div class="pair">
-    <section class="plate" aria-labelledby="peak-h">
-      <header class="plate-head">
-        <h2 id="peak-h">Peak hours against quiet hours</h2>
-        <p id="peak-sub"></p>
-      </header>
-      <div id="peak-body"></div>
-    </section>
-
-    <section class="plate" aria-labelledby="ladder-h">
-      <header class="plate-head">
-        <h2 id="ladder-h">Where the questions bite</h2>
-        <p>Share of right answers for each kind of question. A question near 50% shows a change most clearly. One near 0% or 100% shows nothing.</p>
-      </header>
-      <div class="ladder" id="ladder"></div>
-    </section>
-  </div>
-
-  <section class="plate" aria-labelledby="days-h">
-    <header class="plate-head">
-      <h2 id="days-h">Day by day</h2>
-      <p id="days-sub">Each point is one day in UTC. The band is the 95% interval. The hairline is the average of all days.</p>
-    </header>
-    <div class="chart" id="days-chart"></div>
+  <section class="panel span-4" aria-labelledby="peak-h">
+    <header class="ph"><h2 class="ph-title" id="peak-h">Peak against quiet, same day</h2><span class="ph-meta" id="peak-meta"></span></header>
+    <div id="peak-body"></div>
+    <div class="chart" id="dist"></div>
+    <div class="key" id="dist-key"></div>
   </section>
 
-  <section class="method" id="method" aria-labelledby="method-h">
-    <h2 id="method-h">How the reading is taken</h2>
+  <section class="panel span-8" aria-labelledby="tasks-h">
+    <header class="ph"><h2 class="ph-title" id="tasks-h">Question set</h2><span class="ph-meta" id="tasks-meta"></span></header>
+    <div class="table-scroll"><table class="data tasks" id="tasks"></table></div>
+  </section>
+
+  <section class="panel span-4" aria-labelledby="status-h">
+    <header class="ph"><h2 class="ph-title" id="status-h">Anthropic status page</h2><span class="ph-meta" id="status-meta"></span></header>
+    <p class="status-now" id="status-now"></p>
+    <ul class="components" id="components"></ul>
+    <h3 class="ph-title sub">Our calls, last 48 hours</h3>
+    <div class="uptime" id="uptime" role="img"></div>
+    <div class="key" id="uptime-key"></div>
+    <h3 class="ph-title sub">Recent incidents</h3>
+    <ul class="incidents" id="incidents"></ul>
+  </section>
+
+  <section class="panel span-12 method" aria-labelledby="method-h">
+    <header class="ph"><h2 class="ph-title" id="method-h">Method</h2><span class="ph-meta" id="method-meta"></span></header>
     <div class="method-cols">
-      <div>
-        <h3>The same questions, every hour</h3>
-        <p>At 17 minutes past each hour a scheduled job asks Claude the same <span id="m-count">12</span> questions: long multiplication, tracing a short program, a register machine, tracking swaps, a shortest route and counting letters.</p>
-        <p>Each question has one exact answer and is graded by code. Tools are switched off and the effort setting is pinned, so the hour is the only thing that changes between readings.</p>
-      </div>
-      <div>
-        <h3>What it can't tell you</h3>
-        <p>It asks through Claude Code's headless mode, on one account, from one data centre. The chat apps add their own instructions and may behave differently.</p>
-        <p>Puzzles stand in for real work. A dip here suggests a dip elsewhere and does not prove one. Small effects also need time: one week can see a gap of about seven points between peak and quiet hours, a month about four.</p>
-      </div>
-      <div>
-        <h3>What it costs</h3>
-        <p>Nothing beyond a Claude plan. The probe signs in with the plan's own token, GitHub runs the schedule and hosts this page for free, and every answer is kept in a public log.</p>
-        <p id="m-repo" hidden>The code, the questions and every recorded answer are in <a id="m-repo-link" href="#">the repository</a>.</p>
-      </div>
+      <div><h3>Probe</h3><p>Every five minutes a scheduled job asks Claude one question from a fixed set of <span id="m-count">12</span>, so each question is asked once an hour. It runs through Claude Code's headless mode with tools off and the effort setting pinned.</p></div>
+      <div><h3>Grading</h3><p>Each question has one exact answer: a product, a program's output, a shortest route, a count. Code checks it. No model judges a model.</p></div>
+      <div><h3>Statistics</h3><p>Each weekday's peak hours are compared with the quiet hours of the same day. Intervals are 95%. The grid colours an hour only as far as its gap exceeds chance.</p></div>
+      <div><h3>Limits</h3><p>One account, one data centre, headless mode. The chat apps add their own instructions and may differ. Puzzles stand in for real work.</p></div>
     </div>
   </section>
 </main>

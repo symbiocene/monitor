@@ -1,25 +1,27 @@
 # Sundial
 
-An independent hourly reading of Claude. It answers one question with data: does Claude's answer quality or speed change with the time of day?
+An independent monitor of Claude. It answers one question with data: does Claude's answer quality or speed change with the time of day?
 
 Sundial is not affiliated with Anthropic.
 
 ## How it works
 
-Every hour, at 17 minutes past, a scheduled job:
+Every five minutes a scheduled job:
 
-1. asks Claude the same 12 questions through Claude Code's headless mode (`claude -p`), with tools switched off and the effort setting pinned;
-2. grades each answer with plain code, since every question has one exact answer;
-3. appends one line per answer to `data/runs/<date>.jsonl`;
-4. rebuilds `site/data/summary.json` and publishes the site.
+1. asks Claude the one question that is due, through Claude Code's headless mode (`claude -p`), with tools switched off and the effort setting pinned. The set has 12 questions, so each is asked once an hour;
+2. grades the answer with plain code, since every question has one exact answer;
+3. appends one line to `data/runs/<date>.jsonl` and commits it;
+4. rebuilds the summary from the whole log and publishes the site.
 
-The site compares each hour of the week with the model's own average, sets each weekday's peak hours against the quiet hours of the same day, and reports the result with its 95% interval.
+A late or skipped run catches up on the questions it missed in that hour.
+
+The site is a live console. It shows the last 24 hours against the long-run average, a time series with 95% ranges, every hour of the week compared with the model's own average, each weekday's peak hours set against the quiet hours of the same day, the spread of speed at peak and in quiet hours, a per-question table and a feed of the latest answers. It checks for new data once a minute and flashes what changed.
 
 ## What it costs
 
-No API bill. The probe signs in with your Claude plan's own token, so each reading draws on the plan's usage allowance. GitHub runs the schedule and hosts the page on its free tier for public repositories.
+No API bill. The probe signs in with your Claude plan's own token, so each question draws on the plan's usage allowance. GitHub runs the schedule and hosts the page on its free tier for public repositories.
 
-A reading is 12 questions per model. At one model and one reading an hour that is 288 questions a day. If that eats too much of your plan, edit `sundial.config.json`: lower `effort`, list fewer `suite.families`, or change the schedule in `.github/workflows/reading.yml` to every two hours (`17 */2 * * *`). A reading that hits the plan's limit stops early and is left out of the results.
+One model at the default settings is 288 questions a day. If that eats too much of your plan, edit `sundial.config.json`: lower `effort`, or list fewer `suite.families`. A question that hits the plan's limit is left out of the results.
 
 Check Anthropic's terms for your plan before running this on a schedule.
 
@@ -29,13 +31,15 @@ Check Anthropic's terms for your plan before running this on a schedule.
 2. On your own computer, run `claude setup-token` and copy the token it prints. It lasts one year.
 3. In the repository, open Settings, Secrets and variables, Actions, and add a repository secret named `CLAUDE_CODE_OAUTH_TOKEN` with that token.
 4. Open Settings, Pages, and set the source to **GitHub Actions**.
-5. Open the Actions tab, pick **Hourly reading**, and run it once by hand. From then on it runs every hour.
+5. Open the Actions tab, pick **Reading**, and run it once by hand. From then on it runs every five minutes.
 
-The site ships with simulated sample data and a banner that says so. The first real reading replaces it.
+The site ships with simulated sample data and a banner that says so. The first real answer replaces it.
 
-Optional:
+Things to know:
 
-- Put the repository's address in `repoUrl` in `sundial.config.json` so the site links to it.
+- GitHub starts scheduled jobs late when it is busy, sometimes by ten minutes or more. The probe catches up, so each hour still gets its 12 questions.
+- The answer log grows by one small commit every five minutes, about 105,000 commits a year. To commit less often, run the schedule hourly: set the cron to `17 * * * *` and `schedule.slotMinutes` to `60`, and each run asks the whole set at once.
+- Put the repository's address in `repoUrl` in `sundial.config.json` so the site links to the raw data.
 - Add models to `models`. Use full model names, because aliases such as `sonnet` move when a new model ships.
 - Run `npm run calibrate` once on your own computer. It asks 108 questions and picks, for each kind of question, the difficulty where the model is right about half the time. Those questions show a change most clearly.
 
@@ -44,7 +48,8 @@ Optional:
 ```
 npm test             # check the code
 npm run probe:dry    # print the questions and their answers, call nothing
-npm run probe        # take one reading with your local Claude Code login
+npm run probe        # ask the whole set once with your local Claude Code login
+npm run probe:slot   # ask only what is due in this five-minute slot
 npm run aggregate    # rebuild site/data/summary.json from data/runs
 npm run simulate     # write simulated sample data instead
 npm run serve        # open http://localhost:4173
@@ -59,13 +64,14 @@ Node 22 or later. No dependencies.
 | `probe/tasks.mjs` | The question generators: six kinds, six difficulty rungs each, all seeded |
 | `probe/grade.mjs` | Reads the final `ANSWER:` line and compares it with the known answer |
 | `probe/claude.mjs` | One headless Claude Code call, with timing and token counts |
-| `probe/run.mjs` | One reading |
+| `probe/plan.mjs` | Which questions are due in the current slot of the hour |
+| `probe/run.mjs` | One run of the probe |
 | `probe/calibrate.mjs` | Finds the rungs near a 50% pass rate |
 | `scripts/aggregate.mjs` | Turns the answer log into the summary the site reads |
-| `scripts/fetch-status.mjs` | Copies Anthropic's public status feed for the timeline |
+| `scripts/fetch-status.mjs` | Copies Anthropic's public status feed for the site |
 | `scripts/simulate.mjs` | Simulated sample data, flagged as such |
-| `site/` | The page: `index.html`, `app.css`, `app.js`, no build step |
-| `.github/workflows/reading.yml` | The hourly schedule and the deploy |
+| `site/` | The console: `index.html`, `app.css`, `app.js`, no build step |
+| `.github/workflows/reading.yml` | The five-minute schedule and the deploy |
 
 ## Reading the results honestly
 
@@ -73,6 +79,7 @@ Node 22 or later. No dependencies.
 - Puzzles stand in for real work.
 - Small effects need time. With 12 questions an hour, one week can detect a gap of about seven points between peak and quiet hours, and a month about four.
 - Speed is output tokens divided by the whole reply time, so it includes the wait before the first token.
+- The week grid colours an hour only as far as its gap from the average exceeds chance. A grey grid means no pattern.
 - Changing the question set, the effort or the model starts a new series. The question set's version is stored with every answer.
 
 ## Licence

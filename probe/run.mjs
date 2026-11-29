@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Take one reading: ask every model in the config every question in the set,
-// grade the answers, and append one line per answer to data/runs/<date>.jsonl.
+// Ask the questions that are due, grade the answers, and append one line per
+// answer to data/runs/<date>.jsonl.
 //
-//   node probe/run.mjs              take a reading
+//   node probe/run.mjs              ask what is due in this slot of the hour
+//   node probe/run.mjs --all        ask the whole question set now
 //   node probe/run.mjs --dry-run    print the questions and answers, call nothing
-//   node probe/run.mjs --limit 2    ask only the first two questions (a smoke test)
+//   node probe/run.mjs --limit 2    with --all: only the first two questions
 
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -12,19 +13,21 @@ import { fileURLToPath } from 'node:url';
 import { buildSuite } from './tasks.mjs';
 import { grade } from './grade.mjs';
 import { callClaude, cliVersion, CLI } from './claude.mjs';
+import { askedThisHour, planSlot } from './plan.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
-  const out = { dryRun: false, limit: null, models: null, outDir: join(ROOT, 'data', 'runs'), config: join(ROOT, 'sundial.config.json') };
+  const out = { dryRun: false, all: false, limit: null, models: null, outDir: join(ROOT, 'data', 'runs'), config: join(ROOT, 'sundial.config.json') };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') out.dryRun = true;
+    else if (a === '--all') out.all = true;
     else if (a === '--limit') out.limit = Number(argv[++i]);
     else if (a === '--model') out.models = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--out') out.outDir = resolve(argv[++i]);
     else if (a === '--config') out.config = resolve(argv[++i]);
-    else throw new Error(`Unknown option ${a}. Options: --dry-run, --limit N, --model a,b, --out DIR, --config FILE`);
+    else throw new Error(`Unknown option ${a}. Options: --all, --dry-run, --limit N, --model a,b, --out DIR, --config FILE`);
   }
   return out;
 }
@@ -74,15 +77,38 @@ async function main() {
   const file = join(opts.outDir, `${startedAt.toISOString().slice(0, 10)}.jsonl`);
   const runner = process.env.SUNDIAL_RUNNER || config.runner || 'local';
   const timeoutMs = (config.timeoutSeconds ?? 300) * 1000;
-  let exit = 0;
+  const exit = 0;
 
-  console.log(`Reading ${run}: ${models.length} model(s) × ${tasks.length} questions, set ${suite.version}, ${version}`);
+  // What has already been asked this hour, so a rolling run only asks what is due.
+  let logged = [];
+  if (!opts.all) {
+    try {
+      logged = (await readFile(file, 'utf8')).split('\n').filter(Boolean).map((line) => {
+        try {
+          return JSON.parse(line);
+        } catch {
+          return null;
+        }
+      });
+    } catch {
+      /* no log for today yet */
+    }
+  }
+
+  console.log(`Run ${run}: ${opts.all ? 'whole set' : 'rolling slot'}, ${models.length} model(s), set ${suite.version}, ${version}`);
 
   for (const model of models) {
+    const queue = opts.all
+      ? shuffle(tasks)
+      : planSlot({ tasks, asked: askedThisHour(logged, model, startedAt), now: startedAt, slotMinutes: config.schedule?.slotMinutes ?? 5, maxPerRun: config.schedule?.maxPerRun ?? Infinity });
+    if (!queue.length) {
+      console.log(`  ${model}: nothing due in this slot.`);
+      continue;
+    }
     let limitStreak = 0;
     let right = 0;
     let answered = 0;
-    for (const task of shuffle(tasks)) {
+    for (const task of queue) {
       const ts = new Date().toISOString();
       const call = await callClaude({
         prompt: task.prompt,
@@ -135,13 +161,14 @@ async function main() {
         return 2;
       }
       if (limitStreak >= 2) {
-        console.log(`  ${model}: the plan's usage limit is reached, skipping the rest of this reading.`);
+        console.log(`  ${model}: the plan's usage limit is reached, skipping the rest of this run.`);
         break;
       }
     }
     console.log(`  ${model}: ${right} of ${answered} right`);
-    if (!answered) exit = Math.max(exit, 1);
   }
+  // Service errors and plan limits are data, not a broken job: only a setup
+  // or sign-in problem fails the run.
   return exit;
 }
 

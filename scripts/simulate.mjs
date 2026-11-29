@@ -28,9 +28,8 @@ function gauss(r) {
 export function simulateRows(config, now = new Date()) {
   const suite = buildSuite(config);
   const r = rng('sundial-simulation');
-  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours(), 17));
-  if (end > now) end.setUTCHours(end.getUTCHours() - 1);
-  const start = new Date(end.getTime() - (DAYS * 24 - 1) * 3600 * 1000);
+  const end = new Date(now.getTime());
+  const start = new Date(end.getTime() - DAYS * 24 * 3600 * 1000);
   const badDay = new Date(end.getTime() - 9 * 24 * 3600 * 1000);
   badDay.setUTCHours(15, 17, 0, 0);
   const badFrom = badDay.getTime();
@@ -40,27 +39,29 @@ export function simulateRows(config, now = new Date()) {
   for (const t of suite.tasks) base.set(t.id, (t.rung <= 3 ? 0.74 : 0.41) + (r() - 0.5) * 0.16);
 
   const rows = [];
-  for (let t = start.getTime(); t <= end.getTime(); t += 3600 * 1000) {
-    const at = new Date(t);
-    const peak = isPeak(at, config.peak);
-    const bad = t >= badFrom && t < badTo;
+  const firstHour = Math.floor(start.getTime() / 3600000) * 3600000;
+  for (let t = firstHour; t <= end.getTime(); t += 3600 * 1000) {
+    const hourIndex = Math.floor(t / 3600000);
     for (const m of MODELS) {
-      const run = `${at.toISOString().replace(/[-:]/g, '').slice(0, 13)}-sim`;
-      let offset = 0;
-      for (const task of suite.tasks) {
-        offset += 20000 + Math.floor(r() * 9000);
-        const ts = new Date(t + offset).toISOString();
-        const row = { v: 1, ts, run, runner: 'simulation', suite: suite.version, model: m.id, resolved: m.id, task: task.id, family: task.family, rung: task.rung };
+      // One question per five-minute slot, in an order that rotates each hour.
+      suite.tasks.forEach((_, slot) => {
+        const task = suite.tasks[(slot + hourIndex) % suite.tasks.length];
+        const when = t + slot * 5 * 60000 + 20000 + Math.floor(r() * 100000);
+        if (when > now.getTime()) return;
+        const at = new Date(when);
+        const peak = isPeak(at, config.peak);
+        const bad = when >= badFrom && when < badTo;
+        const row = { v: 1, ts: at.toISOString(), run: `${at.toISOString().replace(/[-:]/g, '').slice(0, 15)}-sim`, runner: 'simulation', suite: suite.version, model: m.id, resolved: m.id, task: task.id, family: task.family, rung: task.rung };
         if (r() < (bad ? 0.22 : 0.004)) {
           rows.push({ ...row, status: 'overloaded', ok: null, detail: 'simulated' });
-          continue;
+          return;
         }
         const p = Math.min(0.97, Math.max(0.03, base.get(task.id) + m.skill - (bad ? 0.17 : 0)));
         const outTok = Math.round((task.rung <= 3 ? 900 : 2300) * Math.exp(gauss(r) * 0.25));
         const speed = m.speed * (peak ? 0.86 : 1) * (bad ? 0.7 : 1) * Math.exp(gauss(r) * 0.16);
         const apiMs = Math.round((outTok / speed) * 1000 + 600 + r() * 500);
         rows.push({ ...row, status: 'answered', ok: r() < p, wall_ms: apiMs + 900, api_ms: apiMs, out_tok: outTok, in_tok: 420 });
-      }
+      });
     }
   }
   const incidents = [
@@ -76,7 +77,7 @@ async function main() {
     simulated: true,
     generatedAt: end.toISOString(),
     incidents,
-    status: { indicator: 'none', description: 'Sample only', fetchedAt: end.toISOString(), url: null },
+    status: { indicator: 'none', description: 'Sample only', fetchedAt: end.toISOString(), url: null, components: [] },
   });
   const target = join(ROOT, 'site', 'data', 'summary.json');
   await mkdir(dirname(target), { recursive: true });

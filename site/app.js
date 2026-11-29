@@ -1,5 +1,5 @@
-/* Sundial: reads data/summary.json and draws every chart on the page.
-   No libraries. All text that comes from the data goes in with textContent. */
+/* Sundial console: reads data/summary.json, draws every panel, and keeps the
+   page live. No libraries. Text from the data always goes in as textContent. */
 (() => {
   'use strict';
 
@@ -19,21 +19,26 @@
     return node;
   }
 
-  const DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const DAY_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-  const int = new Intl.NumberFormat('en-US');
-  const pct = (share, places = 1) => `${(share * 100).toFixed(places)}%`;
-  const signed = (v, places = 1) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(places)}`;
-  const hh = (hr) => `${String(((hr % 24) + 24) % 24).padStart(2, '0')}:00`;
-  const dayFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-  const longDayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-  const stampFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' });
+  // ---- cells: [answers, right, failed, speed n/sum/sq, ms n/sum/sq, tokens n/sum/sq]
+  const A = 0, R = 1, F = 2, SN = 3, SS = 4, SQ = 5, MN = 6, MS = 7, MQ = 8, TN = 9, TS = 10, TQ = 11;
+  const zero = () => new Array(12).fill(0);
+  const addInto = (a, c) => {
+    for (let i = 0; i < 12; i++) a[i] += c[i];
+    return a;
+  };
+  const sum = (cells) => cells.reduce(addInto, zero());
 
-  const OFFSET = Math.round(-new Date().getTimezoneOffset() / 60);
-  const state = { data: null, model: 0, metric: 'acc', clock: 'utc' };
-
-  // ---- small maths ----------------------------------------------------
-
+  function shareStat(k, n) {
+    if (!n) return null;
+    const v = k / n;
+    return { n, v, se: Math.sqrt((v * (1 - v)) / n), k, share: true };
+  }
+  function meanStat(n, total, sq, scale = 1) {
+    if (!n) return null;
+    const mean = total / n;
+    const variance = n > 1 ? Math.max(0, (sq / n - mean * mean) * (n / (n - 1))) : 0;
+    return { n, v: mean * scale, se: Math.sqrt(variance / n) * scale, sd: Math.sqrt(variance) * scale };
+  }
   function wilson(k, n) {
     if (!n) return null;
     const z = 1.959964;
@@ -41,62 +46,46 @@
     const d = 1 + (z * z) / n;
     const c = (p + (z * z) / (2 * n)) / d;
     const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
-    return { p, lo: Math.max(0, c - half), hi: Math.min(1, c + half) };
+    return [Math.max(0, c - half), Math.min(1, c + half)];
+  }
+  // The 95% range of a reading.
+  function range95(st) {
+    if (!st) return null;
+    return st.share ? wilson(st.k, st.n) : [st.v - 1.96 * st.se, st.v + 1.96 * st.se];
   }
 
-  // A cell is [answers, right, timed, speedSum, speedSq, apiMsSum, outTokSum, failed].
-  const sumCells = (cells) =>
-    cells.reduce(
-      (a, c) => {
-        for (let i = 0; i < 8; i++) a[i] += c[i];
-        return a;
-      },
-      [0, 0, 0, 0, 0, 0, 0, 0],
-    );
+  const int = new Intl.NumberFormat('en-US');
+  const signed = (v, places = 1) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(places)}`;
+  const hh = (hr) => `${String(((hr % 24) + 24) % 24).padStart(2, '0')}:00`;
 
-  function shiftWeek(arr, hours) {
-    const out = new Array(168);
-    for (let u = 0; u < 168; u++) out[(((u + hours) % 168) + 168) % 168] = arr[u];
-    return out;
-  }
-
-  const METRIC = {
-    acc: {
-      name: 'Right answers',
-      n: (c) => c[0],
-      value: (c) => (c[0] ? c[1] / c[0] : null),
-      gap: (v, base) => (v - base) * 100,
-      se: (c, base) => Math.sqrt((base * (1 - base)) / c[0]) * 100,
-      domain: 10,
-      gapUnit: ' pts',
-      show: (v) => pct(v),
-    },
-    speed: {
-      name: 'Speed',
-      n: (c) => c[2],
-      value: (c) => (c[2] ? c[3] / c[2] : null),
-      gap: (v, base) => (v / base - 1) * 100,
-      se: (c, base, spread) => (Math.sqrt(spread / c[2]) / base) * 100,
-      domain: 20,
-      gapUnit: '%',
-      show: (v) => `${v.toFixed(1)} tok/s`,
-    },
+  const METRICS = {
+    acc: { name: 'Accuracy', long: 'Share of answers right', unit: '%', better: 1, stat: (c) => shareStat(c[R], c[A]), fmt: (v) => (v * 100).toFixed(1), tick: (v) => `${Math.round(v * 100)}%`, gapUnit: ' pts', domain: 10, bad: 'worse', good: 'better' },
+    speed: { name: 'Speed', long: 'Output tokens per second', unit: 'tok/s', better: 1, stat: (c) => meanStat(c[SN], c[SS], c[SQ]), fmt: (v) => v.toFixed(1), tick: (v) => String(Number(v.toFixed(1))), gapUnit: '%', domain: 20, bad: 'slower', good: 'faster' },
+    ms: { name: 'Latency', long: 'Seconds per answer', unit: 's', better: -1, stat: (c) => meanStat(c[MN], c[MS], c[MQ], 0.001), fmt: (v) => v.toFixed(1), tick: (v) => `${Number(v.toFixed(1))}s`, gapUnit: '%', domain: 25, bad: 'slower', good: 'faster' },
+    tok: { name: 'Tokens', long: 'Output tokens per answer', unit: 'tok', better: 1, stat: (c) => meanStat(c[TN], c[TS], c[TQ]), fmt: (v) => int.format(Math.round(v)), tick: (v) => int.format(Math.round(v)), gapUnit: '%', domain: 20, bad: 'fewer', good: 'more' },
+    err: { name: 'Errors', long: 'Share of calls that failed', unit: '%', better: -1, stat: (c) => shareStat(c[F], c[A] + c[F]), fmt: (v) => (v * 100).toFixed(1), tick: (v) => `${Number((v * 100).toFixed(1))}%`, gapUnit: ' pts', domain: 5, bad: 'more errors', good: 'fewer' },
   };
+  const METRIC_KEYS = ['acc', 'speed', 'ms', 'tok', 'err'];
+
+  // How far a reading sits from the base, in display units, with its noise.
+  function gapOf(st, base) {
+    if (!st || !base) return null;
+    if (st.share) return { gap: (st.v - base.v) * 100, se: Math.sqrt((base.v * (1 - base.v)) / st.n) * 100 };
+    if (!base.v) return null;
+    return { gap: (st.v / base.v - 1) * 100, se: (base.sd / Math.sqrt(st.n) / base.v) * 100 };
+  }
 
   // Compare each cell with the model's own average. "shown" is the gap after
   // discounting chance: if the spread between cells is no wider than sampling
   // noise predicts, every cell is shown as average.
   function analyse(cells, total, key, sureAt) {
-    const M = METRIC[key];
-    const base = M.value(total);
-    const spread = key === 'speed' && total[2] > 1 ? Math.max(0, total[4] / total[2] - base * base) : 0;
+    const M = METRICS[key];
+    const base = M.stat(total);
     const rows = cells.map((c) => {
-      const n = M.n(c);
-      if (!n || base === null) return { n: 0, value: null, gap: null, se: null, z: 0, shown: 0, sure: false };
-      const value = M.value(c);
-      const gap = M.gap(value, base);
-      const se = M.se(c, base, spread);
-      return { n, value, gap, se, z: se > 0 ? gap / se : 0, shown: 0, sure: false };
+      const st = M.stat(c);
+      const g = gapOf(st, base);
+      if (!g) return { st, n: 0, gap: 0, se: 0, z: 0, shown: 0, sure: false };
+      return { st, n: st.n, gap: g.gap, se: g.se, z: g.se > 0 ? g.gap / g.se : 0, shown: 0, sure: false };
     });
     let num = 0;
     let den = 0;
@@ -114,15 +103,13 @@
     return { base, rows };
   }
 
-  // Verdigris below average, even bronze at average, gold above.
+  // Worse than average runs to red-orange, better to blue, average is grey.
   const STOPS = [
-    [-1, [159, 227, 214]],
-    [-0.66, [85, 184, 169]],
-    [-0.33, [47, 111, 103]],
-    [0, [104, 82, 56]],
-    [0.33, [143, 100, 38]],
-    [0.66, [224, 154, 50]],
-    [1, [255, 215, 145]],
+    [-1, [255, 106, 77]],
+    [-0.5, [150, 66, 58]],
+    [0, [43, 48, 55]],
+    [0.5, [48, 96, 154]],
+    [1, [77, 163, 255]],
   ];
   function colour(t) {
     const x = Math.max(-1, Math.min(1, t));
@@ -134,7 +121,7 @@
         return `rgb(${c0.map((v, j) => Math.round(v + (c1[j] - v) * k)).join(',')})`;
       }
     }
-    return 'rgb(255,215,145)';
+    return 'rgb(77,163,255)';
   }
 
   function niceTicks(lo, hi, want = 4) {
@@ -143,31 +130,56 @@
     const mag = 10 ** Math.floor(Math.log10(raw));
     const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((st) => span / st <= want + 1) || mag * 10;
     const out = [];
-    for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-6; v += step) out.push(Number(v.toFixed(6)));
+    for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-6; v += step) out.push(Number(v.toFixed(8)));
     return out;
   }
 
-  // ---- the current view -----------------------------------------------
+  // ---- state ------------------------------------------------------------
 
-  function view() {
-    const d = state.data;
-    const m = d.models[state.model];
-    const shift = state.clock === 'local' ? OFFSET : 0;
-    const p = d.peak;
-    const peakUtc = Array.from({ length: 168 }, (_, i) => {
-      const hr = i % 24;
-      const inHours = p.startHourUtc <= p.endHourUtc ? hr >= p.startHourUtc && hr < p.endHourUtc : hr >= p.startHourUtc || hr < p.endHourUtc;
-      return inHours && p.days.includes(Math.floor(i / 24) + 1);
-    });
-    const week = shiftWeek(m.how, shift);
-    const hours = Array.from({ length: 24 }, (_, hr) => sumCells(Array.from({ length: 7 }, (_, dd) => week[dd * 24 + hr])));
-    const clockName = shift === 0 ? 'UTC' : `UTC${OFFSET > 0 ? '+' : '−'}${Math.abs(OFFSET)}`;
-    return { d, m, shift, week, hours, peak: shiftWeek(peakUtc, shift), total: sumCells(m.how), clockName };
+  const OFFSET = Math.round(-new Date().getTimezoneOffset() / 60);
+  const state = { data: null, model: 0, metric: 'acc', range: '7d', clock: 'utc', epoch: 0, hoverSeries: false, feedSeen: null, touched: null, fetchFailed: false, nextSample: 0 };
+  const DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const DAY_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+  const model = () => state.data.models[state.model];
+  const shift = () => (state.clock === 'local' ? OFFSET : 0);
+  const clockName = () => (shift() === 0 ? 'UTC' : `UTC${OFFSET > 0 ? '+' : '−'}${Math.abs(OFFSET)}`);
+  const zone = () => (state.clock === 'local' ? undefined : 'UTC');
+  const dateFmt = (opts) => new Intl.DateTimeFormat('en-GB', { ...opts, timeZone: zone() });
+
+  function isPeakUtc(date) {
+    const p = state.data.peak;
+    const hr = date.getUTCHours();
+    const inHours = p.startHourUtc <= p.endHourUtc ? hr >= p.startHourUtc && hr < p.endHourUtc : hr >= p.startHourUtc || hr < p.endHourUtc;
+    return inHours && p.days.includes(((date.getUTCDay() + 6) % 7) + 1);
+  }
+  const hourOfWeekUtc = (date) => ((date.getUTCDay() + 6) % 7) * 24 + date.getUTCHours();
+  function shiftWeek(arr) {
+    const out = new Array(168);
+    const by = shift();
+    for (let u = 0; u < 168; u++) out[(((u + by) % 168) + 168) % 168] = arr[u];
+    return out;
   }
 
-  function nowHour(shift) {
-    const now = new Date();
-    return (now.getUTCHours() + now.getUTCMinutes() / 60 + shift + 24) % 24;
+  // ---- flashing ---------------------------------------------------------
+
+  function flash(el, cls) {
+    el.classList.remove('flash-up', 'flash-down', 'flash-new');
+    void el.offsetWidth;
+    el.classList.add(cls);
+  }
+  // Write a number; if it changed since the last write in this view, flash it
+  // green when it moved the good way and red when it moved the bad way.
+  function setNum(el, text, value, better = 1, unit = null) {
+    const same = el.__epoch === state.epoch;
+    const before = el.__v;
+    el.textContent = text;
+    if (unit) el.append(h('small', {}, unit));
+    if (same && before !== undefined && before !== null && value !== null && Math.abs(value - before) > 1e-9) {
+      flash(el, (value - before) * better > 0 ? 'flash-up' : 'flash-down');
+    }
+    el.__v = value;
+    el.__epoch = state.epoch;
   }
 
   // ---- tooltip ----------------------------------------------------------
@@ -178,11 +190,11 @@
     tip.append(...nodes);
     tip.hidden = false;
     const r = tip.getBoundingClientRect();
-    let left = x + 16;
-    let top = y + 16;
-    if (left + r.width > window.innerWidth - 8) left = x - r.width - 16;
+    let left = x + 14;
+    let top = y + 14;
+    if (left + r.width > window.innerWidth - 8) left = x - r.width - 14;
     if (left < 8) left = 8;
-    if (top + r.height > window.innerHeight - 8) top = y - r.height - 16;
+    if (top + r.height > window.innerHeight - 8) top = y - r.height - 14;
     if (top < 8) top = 8;
     tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
   }
@@ -190,13 +202,24 @@
     tip.hidden = true;
   };
   const tipHead = (text) => h('div', { class: 'tip-head' }, text);
-  const tipRow = (label, value) => h('div', { class: 'tip-row' }, h('span', {}, label), h('b', {}, value));
+  const tipRow = (label, value, on) => h('div', { class: `tip-row${on ? ' on' : ''}` }, h('span', {}, label), h('b', {}, value));
   const tipFoot = (text) => h('div', { class: 'tip-foot' }, text);
+  // Every reading for one cell, with the chosen one marked.
+  function metricRows(c) {
+    const rows = [];
+    for (const key of METRIC_KEYS) {
+      const M = METRICS[key];
+      const st = M.stat(c);
+      if (!st) continue;
+      rows.push(tipRow(M.name, `${M.fmt(st.v)} ${M.unit}`, key === state.metric));
+    }
+    rows.push(tipRow('Answers', `${int.format(c[A])}${c[F] ? ` + ${c[F]} failed` : ''}`));
+    return rows;
+  }
 
   // ---- controls ---------------------------------------------------------
 
   function segmented(host, options, current, onPick) {
-    host.setAttribute('role', 'group');
     host.textContent = '';
     for (const o of options) {
       const b = h('button', { type: 'button', 'aria-pressed': String(o.value === current), title: o.title }, o.label);
@@ -204,40 +227,36 @@
       host.append(b);
     }
   }
-
   function renderControls() {
     const d = state.data;
+    segmented($('#ctl-model'), d.models.map((m, i) => ({ value: i, label: m.label.replace(/^Claude /, ''), title: m.id })), state.model, (v) => pick({ model: v }));
     segmented(
-      $('#ctl-model'),
-      d.models.map((m, i) => ({ value: i, label: m.label.replace(/^Claude /, ''), title: m.id })),
-      state.model,
-      (v) => set({ model: v }),
-    );
-    segmented(
-      $('#ctl-metric'),
+      $('#ctl-range'),
       [
-        { value: 'acc', label: 'Right answers', title: 'Share of questions answered correctly' },
-        { value: 'speed', label: 'Speed', title: 'Output tokens per second over the whole reply' },
+        { value: '24h', label: '24H', title: 'Last 24 hours, one point an hour' },
+        { value: '7d', label: '7D', title: 'Last 7 days, one point every 3 hours' },
+        { value: '30d', label: '30D', title: 'Last 30 days, one point a day' },
       ],
-      state.metric,
-      (v) => set({ metric: v }),
+      state.range,
+      (v) => pick({ range: v }),
     );
     const sign = OFFSET >= 0 ? '+' : '−';
     segmented(
       $('#ctl-clock'),
       [
         { value: 'utc', label: 'UTC', title: 'Coordinated Universal Time' },
-        { value: 'local', label: `My time (UTC${sign}${Math.abs(OFFSET)})`, title: 'Your clock, rounded to the hour' },
+        { value: 'local', label: `Local (UTC${sign}${Math.abs(OFFSET)})`, title: 'Your clock, rounded to the hour' },
       ],
       state.clock,
-      (v) => set({ clock: v }),
+      (v) => pick({ clock: v }),
     );
   }
-
-  function set(patch) {
+  function pick(patch) {
     Object.assign(state, patch);
+    state.epoch += 1;
+    state.feedSeen = null;
     try {
-      localStorage.setItem('sundial', JSON.stringify({ metric: state.metric, clock: state.clock, model: state.data.models[state.model].id }));
+      localStorage.setItem('sundial2', JSON.stringify({ metric: state.metric, range: state.range, clock: state.clock, model: model().id }));
     } catch {
       /* storage is optional */
     }
@@ -245,644 +264,912 @@
     renderAll();
   }
 
-  // ---- words ------------------------------------------------------------
+  // ---- finding ----------------------------------------------------------
 
-  function renderWords(v) {
-    const { d, m } = v;
-    $('#sample-banner').hidden = !d.simulated;
-    $('#eyebrow').textContent = `${int.format(m.readings)} readings · ${int.format(m.answers)} answers · since ${dayFmt.format(new Date(m.first))}`;
-
-    const verdict = $('#verdict');
-    verdict.textContent = '';
-    if (d.simulated) verdict.append(h('span', { class: 'tag' }, 'Simulated'));
-    const say = (strong, rest) => verdict.append(h('strong', {}, strong), ` ${rest}`);
-    const p = m.peakTest;
-    const sp = m.speedTest;
-    if (!p) {
-      say('Still collecting.', `${int.format(m.answers)} answers so far. The first comparison of peak and quiet hours needs three full weekdays.`);
-    } else {
-      const half = (p.hi - p.lo) / 2;
-      const range = `${signed(p.lo)} to ${signed(p.hi)}`;
-      if (p.lo > 0 || p.hi < 0) {
-        say(
-          p.diffPts < 0 ? 'A little worse at peak.' : 'A little better at peak.',
-          `Over ${p.days} weekdays, ${m.label} scored ${Math.abs(p.diffPts).toFixed(1)} points ${p.diffPts < 0 ? 'lower' : 'higher'} in peak hours than in the quiet hours of the same days. That is outside the noise (${range}).`,
-        );
-      } else if (half > 6) {
-        say('Too early to say.', `Peak and quiet hours differ by ${signed(p.diffPts)} points so far, and the noise is still ±${half.toFixed(1)} points.`);
-      } else {
-        say(
-          'Not in its answers.',
-          `Over ${p.days} weekdays, ${m.label} scored ${signed(p.diffPts)} points in peak hours against the quiet hours of the same days. That is inside the noise (${range}).`,
-        );
-      }
-      if (sp) {
-        const change = (sp.ratio - 1) * 100;
-        if (sp.hi < 1) verdict.append(` It does answer more slowly at peak: ${Math.abs(change).toFixed(0)}% fewer tokens per second (${sp.peakSpeed} against ${sp.offSpeed}).`);
-        else if (sp.lo > 1) verdict.append(` It answers faster at peak: ${change.toFixed(0)}% more tokens per second (${sp.peakSpeed} against ${sp.offSpeed}).`);
-        else verdict.append(` Its speed holds steady too: ${signed(change, 0)}% at peak, inside the noise.`);
-      }
-    }
-    $('#verdict-note').textContent = `Peak hours here are weekdays ${hh(d.peak.startHourUtc)} to ${hh(d.peak.endHourUtc)} UTC, the North American working day.`;
-
-    $('#m-count').textContent = String(d.suite.questions);
-    if (d.repoUrl && /^https:\/\//.test(d.repoUrl)) {
-      $('#m-repo').hidden = false;
-      $('#m-repo-link').setAttribute('href', d.repoUrl);
-    }
-    $('#foot-meta').textContent = `${d.simulated ? 'Simulated sample generated' : 'Updated'} ${stampFmt.format(new Date(d.generatedAt))} UTC · question set ${d.suite.version} · effort ${d.suite.effort ?? 'default'}`;
-  }
-
-  // ---- tiles ------------------------------------------------------------
-
-  const ICONS = {
-    good: 'M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm-1.4 13.3-3.7-3.7 1.5-1.5 2.2 2.2 5-5 1.5 1.5z',
-    warn: 'M12 2.6 1.6 20.5h20.8zm-1.1 6.9h2.2v5.6h-2.2zm0 7.2h2.2v2.1h-2.2z',
-    critical: 'M8 2.5h8l5.5 5.5v8L16 21.5H8L2.5 16V8zm3 4.8v6.2h2V7.3zm0 7.8v2h2v-2z',
-    none: 'M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zM7 11h10v2H7z',
-  };
-  function statusIcon(kind) {
-    const svg = s('svg', { viewBox: '0 0 24 24', class: `status-icon status-${kind}`, 'aria-hidden': 'true' });
-    svg.append(s('path', { d: ICONS[kind === 'serious' ? 'warn' : kind] || ICONS.none, fill: 'currentColor' }));
+  function miniInterval(mid, lo, hi, domain) {
+    const W = 160;
+    const x = (v) => 4 + ((Math.max(-domain, Math.min(domain, v)) + domain) / (2 * domain)) * (W - 8);
+    const svg = s('svg', { viewBox: `0 0 ${W} 22`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    svg.append(s('line', { x1: 4, y1: 11, x2: W - 4, y2: 11, class: 'axis-line' }), s('line', { x1: x(0), y1: 3, x2: x(0), y2: 19, class: 'zero-line' }));
+    svg.append(s('line', { x1: x(lo), y1: 11, x2: x(hi), y2: 11, class: 'whisker' }), s('circle', { cx: x(mid), cy: 11, r: 4, class: 'estimate' }));
     return svg;
   }
 
-  function renderTiles(v) {
-    const { d, m } = v;
-    const day = m.last24;
-    const span = `${m.days.length}-day average`;
-    const withUnit = (node, value, unit) => {
-      node.textContent = value;
-      if (unit) node.append(h('small', {}, unit));
-    };
-
-    if (day.answers) {
-      const share = day.right / day.answers;
-      const base = m.right / m.answers;
-      const gap = (share - base) * 100;
-      const se = Math.sqrt((base * (1 - base)) / day.answers) * 100;
-      withUnit($('#t-acc'), pct(share));
-      $('#t-acc-note').textContent = `${signed(gap)} pts against the ${span}${Math.abs(gap) < 2 * se ? ', within chance' : ''}`;
-    } else {
-      withUnit($('#t-acc'), '–');
-      $('#t-acc-note').textContent = 'No answers in the last 24 hours';
+  function tests(m) {
+    const t = m.tests || {};
+    const out = [];
+    if (t.acc) out.push({ key: 'acc', name: 'Accuracy', mid: t.acc.diff, lo: t.acc.lo, hi: t.acc.hi, unit: ' pts', domain: 10, days: t.acc.days });
+    for (const [key, name] of [['speed', 'Speed'], ['tok', 'Tokens']]) {
+      if (t[key]) out.push({ key, name, mid: (t[key].ratio - 1) * 100, lo: (t[key].lo - 1) * 100, hi: (t[key].hi - 1) * 100, unit: '%', domain: 30, days: t[key].days, peak: t[key].peak, quiet: t[key].quiet });
     }
-
-    if (day.speed && m.speed) {
-      withUnit($('#t-speed'), day.speed.toFixed(1), 'tokens/sec');
-      $('#t-speed-note').textContent = `${signed((day.speed / m.speed - 1) * 100, 0)}% against the ${span}`;
-    } else {
-      withUnit($('#t-speed'), '–');
-      $('#t-speed-note').textContent = '';
+    for (const x of out) {
+      x.real = x.lo > 0 || x.hi < 0;
+      x.domain = Math.max(x.domain, Math.ceil(Math.max(Math.abs(x.lo), Math.abs(x.hi)) / 5) * 5);
     }
+    return out;
+  }
 
-    const calls = day.answers + day.failed;
-    withUnit($('#t-up'), calls ? pct(day.answers / calls, day.failed ? 1 : 0) : '–');
-    $('#t-up-note').textContent = calls ? `${int.format(day.failed)} of ${int.format(calls)} calls failed` : '';
-
-    const st = $('#t-status');
-    const note = $('#t-status-note');
-    st.textContent = '';
-    note.textContent = '';
-    if (d.simulated || !d.status) {
-      st.append(statusIcon('none'), h('span', {}, d.simulated ? 'Sample only' : 'Not connected'));
-      note.textContent = d.simulated ? 'The live page shows the official status here.' : 'The status feed has not been read yet.';
+  function renderFinding() {
+    const d = state.data;
+    const m = model();
+    const all = tests(m);
+    const by = Object.fromEntries(all.map((x) => [x.key, x]));
+    const line = $('#finding-line');
+    const peakHours = `weekdays ${hh(d.peak.startHourUtc)} to ${hh(d.peak.endHourUtc)} UTC`;
+    if (!by.acc) {
+      line.textContent = `Still collecting. ${int.format(m.total[A])} answers so far; the first peak comparison needs three full weekdays.`;
     } else {
-      const kind = { none: 'good', minor: 'warn', major: 'serious', critical: 'critical', maintenance: 'warn' }[d.status.indicator] || 'none';
-      st.append(statusIcon(kind), h('span', {}, d.status.description || 'Unknown'));
-      note.append(`Read ${stampFmt.format(new Date(d.status.fetchedAt))} UTC`);
-      if (d.status.url && /^https:\/\//.test(d.status.url)) note.append(' · ', h('a', { href: d.status.url, rel: 'noopener' }, 'status page'));
+      const acc = by.acc;
+      const half = (acc.hi - acc.lo) / 2;
+      let text = acc.real
+        ? `Accuracy is ${Math.abs(acc.mid).toFixed(1)} points ${acc.mid < 0 ? 'lower' : 'higher'} at peak hours.`
+        : half > 6
+          ? `Too early to call accuracy: the noise is still ±${half.toFixed(1)} points.`
+          : 'No measurable change in accuracy at peak hours.';
+      if (by.speed) {
+        text += by.speed.real ? ` Speed ${by.speed.mid < 0 ? 'drops' : 'rises'} ${Math.abs(by.speed.mid).toFixed(0)}%.` : ' Speed holds steady.';
+      }
+      if (by.tok && by.tok.real) text += ` Answers run ${Math.abs(by.tok.mid).toFixed(0)}% ${by.tok.mid < 0 ? 'shorter' : 'longer'}.`;
+      line.textContent = text;
+    }
+    $('#finding-note').textContent = `${m.label}${by.acc ? `, ${by.acc.days} weekdays` : ''}. Peak hours are ${peakHours}, the North American working day. Each day's peak hours are compared with its own quiet hours.`;
+
+    const host = $('#deltas');
+    host.textContent = '';
+    for (const x of all) {
+      host.append(
+        h(
+          'div',
+          { class: 'delta' },
+          h('span', { class: 'delta-name' }, x.name),
+          h('span', { class: 'delta-value' }, `${signed(x.mid)}${x.unit}`),
+          h('span', { class: 'delta-plot' }, miniInterval(x.mid, x.lo, x.hi, x.domain)),
+          h('span', { class: `tag${x.real ? ' real' : ''}`, title: x.real ? 'The 95% interval excludes zero' : 'The 95% interval includes zero' }, x.real ? 'Beyond noise' : 'Within noise'),
+          h('span', { class: 'delta-ci' }, `95% interval ${signed(x.lo)} to ${signed(x.hi)}${x.unit}`),
+        ),
+      );
     }
   }
 
-  // ---- the dial ---------------------------------------------------------
+  // ---- the five readings ------------------------------------------------
 
-  const C = 250;
-  const R0 = 122;
-  const R1 = 198;
-  const polar = (r, deg) => {
-    const a = ((deg - 90) * Math.PI) / 180;
-    return [C + r * Math.cos(a), C + r * Math.sin(a)];
-  };
-  function sector(r0, r1, d0, d1) {
-    const [x0, y0] = polar(r1, d0);
-    const [x1, y1] = polar(r1, d1);
-    const [x2, y2] = polar(r0, d1);
-    const [x3, y3] = polar(r0, d0);
-    const big = d1 - d0 > 180 ? 1 : 0;
-    return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r1} ${r1} 0 ${big} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}L${x2.toFixed(2)} ${y2.toFixed(2)}A${r0} ${r0} 0 ${big} 0 ${x3.toFixed(2)} ${y3.toFixed(2)}Z`;
-  }
-  function arc(r, d0, d1) {
-    const [x0, y0] = polar(r, d0);
-    const [x1, y1] = polar(r, d1);
-    return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${d1 - d0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  function lastHours(m, count) {
+    const byKey = new Map(m.hourly.map((x) => [x.t, x.c]));
+    const end = Math.floor(new Date(m.last).getTime() / 3600000);
+    const out = [];
+    for (let hr = end - count + 1; hr <= end; hr++) out.push({ hour: hr, c: byKey.get(new Date(hr * 3600000).toISOString().slice(0, 13)) || zero() });
+    return out;
   }
 
-  let dialPick = null;
+  function buildKpis() {
+    const host = $('#kpis');
+    host.textContent = '';
+    for (const key of METRIC_KEYS) {
+      const b = h(
+        'button',
+        { type: 'button', class: 'kpi', 'data-key': key, 'aria-pressed': 'false' },
+        h('span', { class: 'kpi-name' }, `${METRICS[key].name} · 24h`),
+        h('span', { class: 'kpi-value' }, '–'),
+        s('svg', { class: 'kpi-spark', viewBox: '0 0 84 28', 'aria-hidden': 'true' }),
+        h('span', { class: 'kpi-delta' }),
+      );
+      b.addEventListener('click', () => pick({ metric: key }));
+      host.append(b);
+    }
+  }
 
-  function renderDial(v) {
-    const M = METRIC[state.metric];
-    const A = analyse(v.hours, v.total, state.metric, 3);
-    const svg = $('#dial-svg');
-    svg.textContent = '';
+  function paintKpis() {
+    const m = model();
+    const hours = lastHours(m, 48);
+    const day = sum(hours.slice(-24).map((x) => x.c));
+    for (const key of METRIC_KEYS) {
+      const M = METRICS[key];
+      const tile = $(`.kpi[data-key="${key}"]`);
+      tile.setAttribute('aria-pressed', String(key === state.metric));
+      const st = M.stat(day);
+      const base = M.stat(m.total);
+      const value = $('.kpi-value', tile);
+      if (st) setNum(value, M.fmt(st.v), st.v, M.better, M.unit);
+      else setNum(value, '–', null);
+      const delta = $('.kpi-delta', tile);
+      const g = gapOf(st, base);
+      delta.className = 'kpi-delta';
+      if (g) {
+        const beyond = g.se > 0 && Math.abs(g.gap) > 2 * g.se;
+        if (beyond) delta.classList.add(g.gap * M.better > 0 ? 'good' : 'bad');
+        delta.textContent = `${signed(g.gap)}${M.gapUnit} vs ${m.days.length}d avg${beyond ? '' : ' · noise'}`;
+      } else delta.textContent = 'no data';
 
-    const defs = s('defs');
-    const face = s('radialGradient', { id: 'face-g', cx: '50%', cy: '42%', r: '62%' });
-    face.append(s('stop', { offset: '0', 'stop-color': '#2c1a0c' }), s('stop', { offset: '1', 'stop-color': '#0c0704' }));
-    defs.append(face);
-    svg.append(defs);
-
-    svg.append(s('circle', { cx: C, cy: C, r: 207.5, fill: 'url(#face-g)' }));
-    svg.append(s('circle', { cx: C, cy: C, r: 249.4, class: 'rim-lit' }), s('circle', { cx: C, cy: C, r: 207.6, class: 'rim-dark' }), s('circle', { cx: C, cy: C, r: 205.6, class: 'face-rim' }));
-
-    // Engraved hours on the brass.
-    for (let hr = 0; hr < 24; hr++) {
-      const deg = hr * 15;
-      if (hr % 3 === 0) {
-        const [x, y] = polar(228.5, deg);
-        const label = String(hr).padStart(2, '0');
-        svg.append(s('text', { x: x.toFixed(1), y: (y + 0.9).toFixed(1), class: 'num-lit' }, label), s('text', { x: x.toFixed(1), y: y.toFixed(1), class: 'num' }, label));
-      } else {
-        const [x0, y0] = polar(223, deg);
-        const [x1, y1] = polar(234, deg);
-        svg.append(s('line', { x1: x0.toFixed(1), y1: y0.toFixed(1), x2: x1.toFixed(1), y2: y1.toFixed(1), class: 'tick' }));
+      const svg = $('.kpi-spark', tile);
+      svg.textContent = '';
+      const pts = hours.map((x, i) => ({ i, st: M.stat(x.c) })).filter((p) => p.st);
+      if (pts.length > 1) {
+        const lo = Math.min(...pts.map((p) => p.st.v));
+        const hi = Math.max(...pts.map((p) => p.st.v));
+        const x = (i) => 2 + (i / 47) * 80;
+        const y = (v) => (hi === lo ? 14 : 25 - ((v - lo) / (hi - lo)) * 22);
+        svg.append(s('polyline', { points: pts.map((p) => `${x(p.i).toFixed(1)},${y(p.st.v).toFixed(1)}`).join(' '), class: 'spark-line' }));
+        const end = pts[pts.length - 1];
+        svg.append(s('circle', { cx: x(end.i), cy: y(end.st.v), r: 2.4, class: 'spark-dot' }));
       }
     }
+  }
 
-    // Bar length runs from zero at the inner edge to the scale top at the outer edge.
-    const top = state.metric === 'acc' ? 1 : Math.max(10, Math.ceil((Math.max(...A.rows.map((r) => r.value || 0)) * 1.12) / 10) * 10);
-    const rOf = (value) => R0 + (R1 - R0) * Math.max(0, Math.min(1, value / top));
-    const GAP = 0.75;
+  // ---- over time --------------------------------------------------------
 
-    for (let hr = 0; hr < 24; hr++) svg.append(s('path', { d: sector(R0, R1, hr * 15 + GAP, hr * 15 + 15 - GAP), class: 'slot' }));
-    A.rows.forEach((r, hr) => {
-      if (!r.n) return;
-      const bar = s('path', { d: sector(R0, rOf(r.value), hr * 15 + GAP, hr * 15 + 15 - GAP), class: 'bar-seg', fill: colour(r.shown / M.domain), style: `--i:${hr}` });
-      svg.append(bar);
+  function buckets(m) {
+    if (state.range === '30d') return m.days.slice(-30).map((d) => ({ start: new Date(`${d.d}T00:00:00Z`), hours: 24, c: d.c }));
+    const size = state.range === '24h' ? 1 : 3;
+    const count = state.range === '24h' ? 24 : 56;
+    const byKey = new Map(m.hourly.map((x) => [x.t, x.c]));
+    const end = Math.floor(Math.floor(new Date(m.last).getTime() / 3600000) / size) * size;
+    const out = [];
+    for (let b = end - (count - 1) * size; b <= end; b += size) {
+      const c = zero();
+      let peak = 0;
+      for (let k = 0; k < size; k++) {
+        const at = new Date((b + k) * 3600000);
+        const cell = byKey.get(at.toISOString().slice(0, 13));
+        if (cell) addInto(c, cell);
+        if (isPeakUtc(at)) peak++;
+      }
+      out.push({ start: new Date(b * 3600000), hours: size, c, peak: peak * 2 > size });
+    }
+    return out;
+  }
+
+  function renderSeries() {
+    if (state.hoverSeries) return;
+    const d = state.data;
+    const m = model();
+    const M = METRICS[state.metric];
+    const host = $('#series');
+    host.textContent = '';
+    const all = buckets(m);
+    const pts = all.map((b) => {
+      const st = M.stat(b.c);
+      return st ? { st, r: range95(st) } : null;
     });
+    const have = pts.filter(Boolean);
+    $('#series-h').textContent = `${M.long} over time`;
+    $('#series-meta').textContent = `${{ '24h': 'hourly', '7d': '3-hour', '30d': 'daily' }[state.range]} points · ${clockName()}`;
+    if (have.length < 2) {
+      host.append(h('p', { class: 'empty-note' }, 'This chart starts after two points of data.'));
+      $('#series-key').textContent = '';
+      return;
+    }
+    const W = Math.max(300, Math.round(host.clientWidth));
+    const narrow = W < 560;
+    const padL = 46;
+    const padR = 58;
+    const top = 10;
+    const ph = narrow ? 190 : 250;
+    const H = top + ph + 24;
+    const n = all.length;
+    const step = (W - padL - padR) / (n - 1);
+    const x = (i) => padL + i * step;
 
-    svg.append(s('circle', { cx: C, cy: C, r: rOf(top / 2), class: 'scale-ring' }), s('circle', { cx: C, cy: C, r: R1, class: 'scale-ring' }));
-    if (A.base !== null) svg.append(s('circle', { cx: C, cy: C, r: rOf(A.base), class: 'avg-ring' }));
+    const base = M.stat(m.total);
+    let lo = Math.min(base.v, ...have.map((p) => p.r[0]));
+    let hi = Math.max(base.v, ...have.map((p) => p.r[1]));
+    const pad = (hi - lo) * 0.08 || Math.abs(hi) * 0.1 || 0.01;
+    lo = Math.max(0, lo - pad);
+    hi = hi + pad;
+    if (base.share) hi = Math.min(1, hi);
+    const y = (v) => top + ph - ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * ph;
 
-    // Peak hours of the working week, as an arc inside the bezel.
-    const peakHours = Array.from({ length: 24 }, (_, hr) => DAY.some((_, dd) => v.peak[dd * 24 + hr]));
-    for (let hr = 0; hr < 24; hr++) {
-      if (!peakHours[hr] || peakHours[(hr + 23) % 24]) continue;
-      let len = 1;
-      while (len < 24 && peakHours[(hr + len) % 24]) len++;
-      svg.append(s('path', { d: arc(202.4, hr * 15 + 1.4, (hr + len) * 15 - 1.4), class: 'peak-arc' }));
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, tabindex: '0', role: 'img', 'aria-label': `${M.long}, ${n} points. Use the arrow keys to read a point.` });
+    for (const t of niceTicks(lo, hi, 4)) {
+      svg.append(s('line', { x1: padL, y1: y(t), x2: W - padR, y2: y(t), class: 'grid-line' }));
+      svg.append(s('text', { x: padL - 8, y: y(t) + 3.5, 'text-anchor': 'end', class: 'axis-text' }, M.tick(t)));
     }
 
-    const hl = Array.from({ length: 24 }, (_, hr) => s('path', { d: sector(R0, R1, hr * 15 + GAP, hr * 15 + 15 - GAP), class: 'bar-hl' }));
-    svg.append(...hl);
-
-    const hand = s('g', { id: 'hand', transform: `rotate(${(nowHour(v.shift) * 15).toFixed(2)} ${C} ${C})` });
-    hand.append(s('line', { x1: C, y1: C - 118, x2: C, y2: C - 200, class: 'hand' }), s('path', { d: `M${C} ${C - 208}l-4.5 9h9z`, class: 'hand-tip' }));
-    svg.append(hand);
-
-    const rest = () => {
-      $('#ro-label').textContent = `${M.name}, all hours`;
-      const value = $('#ro-value');
-      if (A.base === null) value.textContent = '–';
-      else if (state.metric === 'acc') value.textContent = pct(A.base);
-      else {
-        value.textContent = A.base.toFixed(1);
-        value.append(h('small', {}, 'tok/s'));
-      }
-      $('#ro-sub').textContent = `${int.format(M.n(v.total))} answers over ${v.m.days.length} days`;
-      hl.forEach((p) => p.classList.remove('on'));
-    };
-    const pick = (hr) => {
-      dialPick = hr;
-      if (hr === null) return rest();
-      const r = A.rows[hr];
-      hl.forEach((p, i) => p.classList.toggle('on', i === hr));
-      $('#ro-label').textContent = `${hh(hr)}–${hh(hr + 1)} ${v.clockName}`;
-      const value = $('#ro-value');
-      if (!r.n) {
-        value.textContent = '–';
-        $('#ro-sub').textContent = 'No readings in this hour yet';
-        return;
-      }
-      if (state.metric === 'acc') value.textContent = pct(r.value);
-      else {
-        value.textContent = r.value.toFixed(1);
-        value.append(h('small', {}, 'tok/s'));
-      }
-      $('#ro-sub').textContent = `${signed(r.gap)}${M.gapUnit} against average, ${r.sure ? 'more than chance' : 'within chance'} · ${int.format(r.n)} answers`;
-    };
-
-    for (let hr = 0; hr < 24; hr++) {
-      const hit = s('path', { d: sector(R0 - 4, 206, hr * 15, hr * 15 + 15), class: 'hit' });
-      hit.addEventListener('pointerenter', () => pick(hr));
-      hit.addEventListener('pointerdown', () => pick(hr));
-      svg.append(hit);
+    // Peak hours and incidents sit behind the line as columns.
+    const colX = (i) => Math.max(padL, x(i) - step / 2);
+    const colW = (i) => Math.min(W - padR, x(i) + step / 2) - colX(i);
+    let anyPeak = false;
+    all.forEach((b, i) => {
+      if (!b.peak) return;
+      anyPeak = true;
+      svg.append(s('rect', { x: colX(i), y: top, width: colW(i), height: ph, class: 'peak-col' }));
+    });
+    const hits = all.map(() => []);
+    for (const inc of d.incidents || []) {
+      const from = new Date(inc.start).getTime();
+      const to = new Date(inc.end || d.generatedAt).getTime();
+      all.forEach((b, i) => {
+        const b0 = b.start.getTime();
+        if (b0 + b.hours * 3600000 > from && b0 < to) {
+          hits[i].push(inc.name);
+          svg.append(s('rect', { x: colX(i), y: top, width: colW(i), height: ph, class: 'incident' }));
+        }
+      });
     }
-    svg.onpointerleave = () => pick(null);
 
-    const dial = $('#dial');
-    dial.onkeydown = (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') pick(((dialPick ?? Math.floor(nowHour(v.shift)) - 1) + 1) % 24);
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') pick(((dialPick ?? Math.floor(nowHour(v.shift)) + 1) + 23) % 24);
-      else if (e.key === 'Escape') pick(null);
-      else return;
+    svg.append(s('line', { x1: padL, y1: y(base.v), x2: W - padR, y2: y(base.v), class: 'avg-line' }));
+    svg.append(s('text', { x: padL + 6, y: y(base.v) - 5, class: 'axis-text' }, `avg ${M.fmt(base.v)}`));
+
+    // Break the band and the line where a point is missing.
+    const runs = [];
+    let run = [];
+    pts.forEach((p, i) => {
+      if (p) run.push(i);
+      else if (run.length) {
+        runs.push(run);
+        run = [];
+      }
+    });
+    if (run.length) runs.push(run);
+    for (const r of runs) {
+      if (r.length > 1) {
+        const up = r.map((i) => `${x(i).toFixed(1)},${y(pts[i].r[1]).toFixed(1)}`);
+        const down = r.map((i) => `${x(i).toFixed(1)},${y(pts[i].r[0]).toFixed(1)}`).reverse();
+        svg.append(s('polygon', { points: [...up, ...down].join(' '), class: 'band' }));
+      }
+      svg.append(s('polyline', { points: r.map((i) => `${x(i).toFixed(1)},${y(pts[i].st.v).toFixed(1)}`).join(' '), class: 'line' }));
+    }
+    let lastI = n - 1;
+    while (lastI > 0 && !pts[lastI]) lastI--;
+    const lx = x(lastI);
+    const ly = y(pts[lastI].st.v);
+    svg.append(s('circle', { cx: lx, cy: ly, r: 4, class: 'last-ring' }), s('circle', { cx: lx, cy: ly, r: 4, class: 'last-dot' }));
+    svg.append(s('text', { x: lx + 9, y: ly + 4, class: 'end-label' }, M.fmt(pts[lastI].st.v)));
+
+    // Time axis.
+    const hourFmt = dateFmt({ hour: '2-digit', minute: '2-digit', hour12: false });
+    const dayFmt = dateFmt({ weekday: 'short', day: 'numeric' });
+    const dateOnly = dateFmt({ day: 'numeric', month: 'short' });
+    const every = state.range === '24h' ? (narrow ? 6 : 3) : state.range === '7d' ? (narrow ? 16 : 8) : narrow ? 10 : 5;
+    for (let i = n - 1; i >= 0; i -= every) {
+      const label = state.range === '24h' ? hourFmt.format(all[i].start) : state.range === '7d' ? dayFmt.format(all[i].start) : dateOnly.format(all[i].start);
+      svg.append(s('text', { x: x(i), y: H - 6, 'text-anchor': i === n - 1 ? 'end' : 'middle', class: 'axis-text' }, label));
+    }
+
+    const cross = s('line', { y1: top, y2: top + ph, class: 'cross' });
+    const mark = s('circle', { r: 4, class: 'cross-dot' });
+    svg.append(cross, mark);
+
+    const stamp = dateFmt({ weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+    let at = null;
+    const focus = (i, cx, cy) => {
+      at = i;
+      state.hoverSeries = i !== null;
+      if (i === null) {
+        cross.style.visibility = 'hidden';
+        mark.style.visibility = 'hidden';
+        return hideTip();
+      }
+      cross.setAttribute('x1', x(i));
+      cross.setAttribute('x2', x(i));
+      cross.style.visibility = 'visible';
+      if (pts[i]) {
+        mark.setAttribute('cx', x(i));
+        mark.setAttribute('cy', y(pts[i].st.v));
+        mark.style.visibility = 'visible';
+      } else mark.style.visibility = 'hidden';
+      const b = all[i];
+      const span = b.hours === 24 ? dateFmt({ weekday: 'short', day: 'numeric', month: 'short' }).format(b.start) : `${stamp.format(b.start)}, ${b.hours}h`;
+      const nodes = [tipHead(`${span} · ${state.range === '30d' ? 'UTC day' : clockName()}${b.peak ? ' · peak' : ''}`), ...metricRows(b.c)];
+      if (pts[i]) nodes.push(tipFoot(`95% range ${M.fmt(pts[i].r[0])} to ${M.fmt(pts[i].r[1])} ${M.unit}`));
+      for (const name of hits[i]) nodes.push(tipFoot(name));
+      const box = svg.getBoundingClientRect();
+      const scale = box.width / W;
+      showTip(nodes, cx ?? box.left + x(i) * scale, cy ?? box.top + (pts[i] ? y(pts[i].st.v) : top) * scale);
+    };
+    svg.addEventListener('pointermove', (e) => {
+      const box = svg.getBoundingClientRect();
+      const px = ((e.clientX - box.left) / box.width) * W;
+      focus(Math.max(0, Math.min(n - 1, Math.round((px - padL) / step))), e.clientX, e.clientY);
+    });
+    svg.addEventListener('pointerleave', () => focus(null));
+    svg.addEventListener('blur', () => focus(null));
+    svg.addEventListener('keydown', (e) => {
+      const move = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (e.key === 'Escape') return focus(null);
+      if (!move) return;
       e.preventDefault();
-    };
-    dial.onblur = () => pick(null);
-    dial.setAttribute(
-      'aria-label',
-      `Twenty-four hour dial of ${M.name.toLowerCase()} for ${v.m.label} in ${v.clockName}. Average ${A.base === null ? 'not available' : M.show(A.base)}. Use the arrow keys to read each hour, or open the table below.`,
-    );
-    pick(null);
+      focus(Math.max(0, Math.min(n - 1, (at ?? (move > 0 ? -1 : n)) + move)));
+    });
+    host.append(svg);
 
-    const key = $('#dial-key');
+    const key = $('#series-key');
     key.textContent = '';
     const item = (cls, text) => h('span', { class: 'key-item' }, h('span', { class: `sw ${cls}` }), text);
-    key.append(
-      h('span', { class: 'key-item' }, state.metric === 'acc' ? 'Bar length: 0 to 100% right' : `Bar length: 0 to ${top} tokens/sec`),
-      item('sw-avg', 'average'),
-      item('sw-line', 'peak hours'),
-      item('sw-hand', 'now'),
-    );
+    key.append(item('sw-band', '95% range'), item('sw-avg', `${m.days.length}-day average`));
+    if (anyPeak) key.append(item('sw-peak', 'peak hours'));
+    if (hits.some((x) => x.length)) key.append(item('sw-incident', d.simulated ? 'simulated incident' : 'incident on the status page'));
   }
 
-  // ---- the week grid ------------------------------------------------------
+  // ---- answer feed ------------------------------------------------------
 
-  function ramp(M) {
-    return h(
-      'span',
-      { class: 'key-scale' },
-      `${signed(-M.domain, 0)}${M.gapUnit}`,
-      h('span', { class: 'key-ramp', role: 'img', 'aria-label': 'Colour scale from below average to above average' }),
-      `${signed(M.domain, 0)}${M.gapUnit}`,
-    );
+  function age(ms) {
+    const sec = Math.max(0, Math.round(ms / 1000));
+    if (sec < 60) return `${sec}s`;
+    if (sec < 3600) return `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, '0')}s`;
+    if (sec < 86400) return `${Math.floor(sec / 3600)}h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}m`;
+    return `${Math.floor(sec / 86400)}d`;
   }
 
-  function renderWeek(v) {
-    const M = METRIC[state.metric];
-    const A = analyse(v.week, v.total, state.metric, 3.3);
-    const other = state.metric === 'acc' ? 'speed' : 'acc';
-    const B = analyse(v.week, v.total, other, 3.3);
-    const host = $('#heat');
-    host.textContent = '';
-    $('#week-sub').textContent = `Each square is one hour of the week in ${v.clockName}. Colour shows how far that hour sits from this model's own average, after discounting chance. An even grid means the hour makes no difference.`;
+  function paintFeed() {
+    const m = model();
+    const table = $('#feed');
+    const names = new Map(m.tasks.map((t) => [t.id, t]));
+    const timeFmt = dateFmt({ hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+    table.textContent = '';
+    const head = h('tr');
+    for (const t of ['Time', 'Question', 'Result', 'Sec', 'Tok', 'Tok/s']) head.append(h('th', { scope: 'col' }, t));
+    table.append(h('thead', {}, head));
+    const body = h('tbody');
+    const seen = state.feedSeen;
+    for (const row of m.feed.slice(0, 40)) {
+      const task = names.get(row.q);
+      const q = h('td', { class: 'q' }, task ? task.title : row.q || 'question');
+      if (task) q.append(h('span', {}, task.label));
+      const res = row.s !== 'answered' ? h('span', { class: 'res err', title: row.s }, 'ERR') : h('span', { class: `res ${row.ok ? 'pass' : 'fail'}` }, row.ok ? 'PASS' : 'FAIL');
+      const tr = h(
+        'tr',
+        {},
+        h('td', {}, timeFmt.format(new Date(row.t))),
+        q,
+        h('td', {}, res),
+        h('td', {}, row.ms ? (row.ms / 1000).toFixed(1) : '–'),
+        h('td', {}, row.tok ? int.format(row.tok) : '–'),
+        h('td', {}, row.ms && row.tok ? (row.tok / (row.ms / 1000)).toFixed(1) : '–'),
+      );
+      if (seen && row.t > seen) tr.classList.add('flash-new');
+      body.append(tr);
+    }
+    table.append(body);
+    state.feedSeen = m.feed.length ? m.feed[0].t : null;
+    $('#feed-meta').textContent = `newest first · ${clockName()}`;
+  }
 
-    host.append(h('span'));
-    for (let hr = 0; hr < 24; hr++) host.append(h('span', { class: 'heat-hour' }, hr % 3 === 0 ? String(hr).padStart(2, '0') : ''));
-    const cells = [];
+  // ---- hour of day and day of week --------------------------------------
+
+  let weekCells = [];
+  let weekInfo = null;
+
+  function buildWeek() {
+    const heat = $('#heat');
+    heat.textContent = '';
+    weekCells = [];
+    const peak = shiftWeek(Array.from({ length: 168 }, (_, i) => isPeakUtc(new Date(Date.UTC(2024, 0, 1 + Math.floor(i / 24), i % 24)))));
     for (let dd = 0; dd < 7; dd++) {
-      host.append(h('span', { class: 'heat-day' }, DAY[dd]));
+      heat.append(h('span', { class: 'heat-day' }, DAY[dd]));
       for (let hr = 0; hr < 24; hr++) {
         const i = dd * 24 + hr;
-        const r = A.rows[i];
         const cell = h('div', { class: 'cell' });
-        if (!r.n) cell.classList.add('empty');
-        else {
-          cell.style.backgroundColor = colour(r.shown / M.domain);
-          // Outline a square only when it is beyond chance and its colour alone would not show it.
-          if (r.sure && Math.abs(r.shown / M.domain) < 0.33) cell.classList.add('sure');
-        }
-        if (v.peak[i]) {
+        if (peak[i]) {
           const edge = h('span', { class: 'peak-edge' });
-          const sides = [dd === 0 || !v.peak[i - 24], hr === 23 || !v.peak[i + 1], dd === 6 || !v.peak[i + 24], hr === 0 || !v.peak[i - 1]];
-          edge.style.borderWidth = sides.map((on) => (on ? '2px' : '0')).join(' ');
+          const sides = [dd === 0 || !peak[i - 24], hr === 23 || !peak[i + 1], dd === 6 || !peak[i + 24], hr === 0 || !peak[i - 1]];
+          edge.style.borderWidth = sides.map((on) => (on ? '1px' : '0')).join(' ');
           cell.append(edge);
         }
-        cells.push(cell);
-        host.append(cell);
+        weekCells.push(cell);
+        heat.append(cell);
       }
     }
-
-    const describe = (i) => {
-      const dd = Math.floor(i / 24);
-      const hr = i % 24;
-      const r = A.rows[i];
-      const o = B.rows[i];
-      const c = v.week[i];
-      const nodes = [tipHead(`${DAY_LONG[dd]} ${hh(hr)}–${hh(hr + 1)} ${v.clockName}${v.peak[i] ? ' · peak' : ''}`)];
-      if (!c[0]) {
-        nodes.push(tipFoot(c[7] ? `No answers. ${c[7]} calls failed.` : 'No readings in this hour yet.'));
-        return nodes;
-      }
-      const acc = state.metric === 'acc' ? r : o;
-      const spd = state.metric === 'acc' ? o : r;
-      nodes.push(tipRow('Right answers', `${pct(acc.value)} (${c[1]} of ${c[0]})`));
-      if (spd.n) nodes.push(tipRow('Speed', `${spd.value.toFixed(1)} tok/s`));
-      nodes.push(tipRow('Against average', `${signed(r.gap)}${M.gapUnit}`));
-      if (c[7]) nodes.push(tipRow('Failed calls', String(c[7])));
-      nodes.push(tipFoot(r.sure ? 'More than chance would explain.' : 'Within what chance would explain.'));
-      return nodes;
-    };
+    heat.append(h('span'));
+    for (let hr = 0; hr < 24; hr++) heat.append(h('span', { class: 'heat-hour' }, hr % 3 === 0 ? String(hr).padStart(2, '0') : ''));
 
     let active = null;
     const activate = (i, x, y) => {
-      if (active !== null) cells[active].classList.remove('on');
+      if (active !== null) weekCells[active].classList.remove('on');
       active = i;
       if (i === null) return hideTip();
-      cells[i].classList.add('on');
-      const box = cells[i].getBoundingClientRect();
-      showTip(describe(i), x ?? box.right, y ?? box.bottom);
+      weekCells[i].classList.add('on');
+      const box = weekCells[i].getBoundingClientRect();
+      showTip(describeCell(i), x ?? box.right, y ?? box.bottom);
     };
-    host.onpointermove = (e) => {
-      const i = cells.indexOf(e.target.closest('.cell'));
-      if (i < 0) return activate(null);
-      activate(i, e.clientX, e.clientY);
+    heat.onpointermove = (e) => {
+      const i = weekCells.indexOf(e.target.closest('.cell'));
+      activate(i < 0 ? null : i, e.clientX, e.clientY);
     };
-    host.onpointerleave = () => activate(null);
-    host.onblur = () => activate(null);
-    host.onkeydown = (e) => {
+    heat.onpointerleave = () => activate(null);
+    heat.onblur = () => activate(null);
+    heat.onkeydown = (e) => {
       const move = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 24, ArrowUp: -24 }[e.key];
       if (e.key === 'Escape') return activate(null);
       if (!move) return;
       e.preventDefault();
       activate(Math.max(0, Math.min(167, (active ?? -move) + move)));
     };
-    host.setAttribute('aria-label', `Grid of ${M.name.toLowerCase()} for each hour of the week in ${v.clockName}. Use the arrow keys to read a square, or open the table below.`);
 
-    const key = $('#heat-key');
+    const profile = $('#profile');
+    profile.onpointermove = (e) => {
+      const col = e.target.closest('.p-col');
+      if (!col || !weekInfo) return hideTip();
+      const hr = Number(col.dataset.h);
+      const c = weekInfo.hours[hr];
+      const r = weekInfo.byHour.rows[hr];
+      const M = METRICS[state.metric];
+      const nodes = [tipHead(`${hh(hr)}–${hh(hr + 1)} ${clockName()} · all days`), ...metricRows(c)];
+      const sp = weekInfo.spread && weekInfo.spread[hr];
+      if (sp) nodes.push(tipRow('Middle 80%', `${M.fmt(sp[0])} to ${M.fmt(sp[1])} ${M.unit}`));
+      if (r.n) nodes.push(tipFoot(`${signed(r.gap)}${M.gapUnit} against average, ${r.sure ? 'beyond' : 'within'} noise`));
+      showTip(nodes, e.clientX, e.clientY);
+    };
+    profile.onpointerleave = hideTip;
+  }
+
+  function describeCell(i) {
+    const M = METRICS[state.metric];
+    const dd = Math.floor(i / 24);
+    const hr = i % 24;
+    const c = weekInfo.week[i];
+    const r = weekInfo.byCell.rows[i];
+    const nodes = [tipHead(`${DAY_LONG[dd]} ${hh(hr)}–${hh(hr + 1)} ${clockName()}${weekInfo.peak[i] ? ' · peak' : ''}`)];
+    if (!c[A] && !c[F]) {
+      nodes.push(tipFoot('No readings in this hour yet.'));
+      return nodes;
+    }
+    nodes.push(...metricRows(c));
+    if (r.n) nodes.push(tipFoot(`${signed(r.gap)}${M.gapUnit} against average, ${r.sure ? 'beyond' : 'within'} noise`));
+    return nodes;
+  }
+
+  function paintWeek() {
+    const m = model();
+    const M = METRICS[state.metric];
+    const week = shiftWeek(m.how);
+    const peak = shiftWeek(Array.from({ length: 168 }, (_, i) => isPeakUtc(new Date(Date.UTC(2024, 0, 1 + Math.floor(i / 24), i % 24)))));
+    const hours = Array.from({ length: 24 }, (_, hr) => sum(Array.from({ length: 7 }, (_, dd) => week[dd * 24 + hr])));
+    const byCell = analyse(week, m.total, state.metric, 3.3);
+    const byHour = analyse(hours, m.total, state.metric, 3);
+    weekInfo = { week, peak, hours, byCell, byHour };
+
+    const now = new Date();
+    const nowCell = (((hourOfWeekUtc(now) + shift()) % 168) + 168) % 168;
+    weekCells.forEach((cell, i) => {
+      const r = byCell.rows[i];
+      cell.classList.toggle('empty', !r.n);
+      cell.classList.toggle('now', i === nowCell);
+      cell.classList.toggle('sure', Boolean(r.n && r.sure && Math.abs(r.shown / M.domain) < 0.33));
+      cell.style.backgroundColor = r.n ? colour((M.better * r.shown) / M.domain) : '';
+    });
+    if (state.touched && state.touched.cell !== undefined) {
+      const local = (((state.touched.cell + shift()) % 168) + 168) % 168;
+      flash(weekCells[local], 'flash-new');
+    }
+
+    // The profile above the grid: each hour of the day across all days.
+    const profile = $('#profile');
+    profile.textContent = '';
+    const have = byHour.rows.filter((r) => r.st);
+    const ranges = have.map((r) => range95(r.st));
+    const base = byHour.base;
+    // For speed, time and tokens: where the middle 80% of single answers fall.
+    const spreadKey = { speed: 'speed', ms: 'ms', tok: 'tok' }[state.metric];
+    const spreadScale = state.metric === 'ms' ? 0.001 : 1;
+    const spread = Array.from({ length: 24 }, (_, hr) => {
+      const q = spreadKey && m.hod && m.hod[(((hr - shift()) % 24) + 24) % 24];
+      const v = q && q[spreadKey];
+      return v && v[0] !== null ? [v[0] * spreadScale, v[2] * spreadScale] : null;
+    });
+    weekInfo.spread = spread;
+    const spans = spread.filter(Boolean);
+    let lo = Math.min(base ? base.v : Infinity, ...ranges.map((r) => r[0]), ...spans.map((r) => r[0]));
+    let hi = Math.max(base ? base.v : -Infinity, ...ranges.map((r) => r[1]), ...spans.map((r) => r[1]));
+    if (!have.length || !(hi > lo)) {
+      lo = 0;
+      hi = 1;
+    }
+    const pad = (hi - lo) * 0.1;
+    lo = Math.max(0, lo - pad);
+    hi += pad;
+    const pos = (v) => `${(100 - ((v - lo) / (hi - lo)) * 100).toFixed(2)}%`;
+    const axis = h('div', { class: 'p-axis' });
+    if (have.length) {
+      for (const v of [hi - pad, base.v, lo + pad]) {
+        const label = h('span', {}, M.tick(v));
+        label.style.top = pos(v);
+        axis.append(label);
+      }
+    }
+    profile.append(axis);
+    const nowHour = (((now.getUTCHours() + shift()) % 24) + 24) % 24;
+    const peakHours = Array.from({ length: 24 }, (_, hr) => DAY.some((_, dd) => peak[dd * 24 + hr]));
+    byHour.rows.forEach((r, hr) => {
+      const col = h('div', { class: `p-col${peakHours[hr] ? ' peak' : ''}${hr === nowHour ? ' now' : ''}`, 'data-h': hr });
+      if (r.st) {
+        const rg = range95(r.st);
+        if (spread[hr]) {
+          const bar = h('span', { class: 'p-spread' });
+          bar.style.top = pos(spread[hr][1]);
+          bar.style.bottom = `${(((spread[hr][0] - lo) / (hi - lo)) * 100).toFixed(2)}%`;
+          col.append(bar);
+        }
+        const whisker = h('span', { class: 'p-whisker' });
+        whisker.style.top = pos(rg[1]);
+        whisker.style.bottom = `${(((rg[0] - lo) / (hi - lo)) * 100).toFixed(2)}%`;
+        const dot = h('span', { class: 'p-dot' });
+        dot.style.top = pos(r.st.v);
+        col.append(whisker, dot);
+      }
+      profile.append(col);
+    });
+    if (have.length) {
+      const line = h('span', { class: 'p-base' });
+      line.style.top = pos(base.v);
+      profile.append(line);
+    }
+    profile.setAttribute('aria-label', `${M.long} for each hour of the day in ${clockName()}, with 95% ranges. The table below lists the values.`);
+    $('#heat').setAttribute('aria-label', `${M.long} for each hour of the week in ${clockName()}. Use the arrow keys to read a square, or open the table below.`);
+    $('#week-meta').textContent = `${clockName()} · ${int.format(M.stat(m.total)?.n ?? 0)} ${state.metric === 'err' ? 'calls' : 'answers'}`;
+    $('#week-h').textContent = `${M.long} by hour of day and day of week`;
+
+    const key = $('#week-key');
     key.textContent = '';
     key.append(
-      h('span', { class: 'key-item' }, 'Below average'),
-      ramp(M),
-      h('span', { class: 'key-item' }, 'above'),
-      h('span', { class: 'key-item' }, h('span', { class: 'sw sw-sure' }), 'white outline: a faint gap that is still more than chance'),
-      h('span', { class: 'key-item' }, h('span', { class: 'sw sw-peak' }), 'amber outline: peak hours'),
+      h('span', { class: 'key-item' }, spans.length ? 'Top: mean of each hour, over the middle 80% of single answers' : 'Top: mean and 95% range for each hour'),
+      h('span', { class: 'key-item' }, `${M.bad} ${signed(-M.domain, 0)}${M.gapUnit}`, h('span', { class: 'key-ramp', role: 'img', 'aria-label': 'Colour scale around the average' }), `${signed(M.domain, 0)}${M.gapUnit} ${M.good}`),
+      h('span', { class: 'key-item' }, h('span', { class: 'sw sw-peak' }), 'peak hours'),
+      h('span', { class: 'key-item' }, h('span', { class: 'sw sw-now' }), 'this hour'),
+      h('span', { class: 'key-item' }, 'Colour appears only where the gap exceeds chance'),
     );
 
-    // The same hours as a table, for readers who prefer numbers.
     const table = $('#hours-table');
     table.textContent = '';
     const head = h('tr');
-    for (const t of [`Hour (${v.clockName})`, 'Answers', 'Right', '95% interval', 'Speed, tok/s']) head.append(h('th', { scope: 'col' }, t));
+    for (const t of [`Hour (${clockName()})`, 'Answers', 'Right', '95% range', 'Tok/s', 'Sec', 'Tokens', 'Failed']) head.append(h('th', { scope: 'col' }, t));
     table.append(h('thead', {}, head));
     const body = h('tbody');
-    v.hours.forEach((c, hr) => {
-      const w = wilson(c[1], c[0]);
+    hours.forEach((c, hr) => {
+      const acc = METRICS.acc.stat(c);
+      const w = acc ? range95(acc) : null;
+      const cellsText = [
+        `${hh(hr)}–${hh(hr + 1)}`,
+        int.format(c[A]),
+        acc ? `${METRICS.acc.fmt(acc.v)}%` : '–',
+        w ? `${(w[0] * 100).toFixed(1)} to ${(w[1] * 100).toFixed(1)}%` : '–',
+        c[SN] ? METRICS.speed.fmt(c[SS] / c[SN]) : '–',
+        c[MN] ? (c[MS] / c[MN] / 1000).toFixed(1) : '–',
+        c[TN] ? int.format(Math.round(c[TS] / c[TN])) : '–',
+        int.format(c[F]),
+      ];
       const row = h('tr');
-      for (const t of [`${hh(hr)}–${hh(hr + 1)}`, int.format(c[0]), w ? pct(w.p) : '–', w ? `${pct(w.lo)} to ${pct(w.hi)}` : '–', c[2] ? (c[3] / c[2]).toFixed(1) : '–']) row.append(h('td', {}, t));
+      for (const t of cellsText) row.append(h('td', {}, t));
       body.append(row);
     });
     table.append(body);
   }
 
-  // ---- peak against quiet -------------------------------------------------
+  // ---- peak against quiet ------------------------------------------------
 
-  function intervalPlot(mid, lo, hi, domain, unit) {
-    const W = 420;
-    const H = 46;
-    const padX = 18;
-    const x = (val) => padX + ((Math.max(-domain, Math.min(domain, val)) + domain) / (2 * domain)) * (W - 2 * padX);
-    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Estimate ${signed(mid)}${unit}, 95% interval ${signed(lo)} to ${signed(hi)}${unit}` });
-    svg.append(s('line', { x1: padX, y1: 18, x2: W - padX, y2: 18, class: 'axis-line' }));
-    for (const t of [-domain, -domain / 2, 0, domain / 2, domain]) {
-      svg.append(s('line', { x1: x(t), y1: 14, x2: x(t), y2: 22, class: t === 0 ? 'zero-line' : 'axis-line' }));
-      svg.append(s('text', { x: x(t), y: 40, 'text-anchor': 'middle', class: 'axis-text' }, t === 0 ? 'no difference' : `${signed(t, 0)}${unit}`));
+  function intervalPlot(x0) {
+    const W = 360;
+    const padX = 16;
+    const x = (v) => padX + ((Math.max(-x0.domain, Math.min(x0.domain, v)) + x0.domain) / (2 * x0.domain)) * (W - 2 * padX);
+    const svg = s('svg', { viewBox: `0 0 ${W} 40`, role: 'img', 'aria-label': `Estimate ${signed(x0.mid)}${x0.unit}, 95% interval ${signed(x0.lo)} to ${signed(x0.hi)}${x0.unit}` });
+    svg.append(s('line', { x1: padX, y1: 14, x2: W - padX, y2: 14, class: 'axis-line' }));
+    for (const t of [-x0.domain, -x0.domain / 2, 0, x0.domain / 2, x0.domain]) {
+      svg.append(s('line', { x1: x(t), y1: t === 0 ? 4 : 10, x2: x(t), y2: t === 0 ? 24 : 18, class: t === 0 ? 'zero-line' : 'axis-line' }));
+      svg.append(s('text', { x: x(t), y: 36, 'text-anchor': 'middle', class: 'axis-text' }, t === 0 ? '0' : `${signed(t, 0)}${x0.unit.trim() === 'pts' ? '' : x0.unit}`));
     }
-    svg.append(s('line', { x1: x(0), y1: 4, x2: x(0), y2: 30, class: 'zero-line' }));
-    svg.append(s('line', { x1: x(lo), y1: 18, x2: x(hi), y2: 18, class: 'whisker' }));
-    svg.append(s('circle', { cx: x(mid), cy: 18, r: 6, class: 'estimate' }));
+    svg.append(s('line', { x1: x(x0.lo), y1: 14, x2: x(x0.hi), y2: 14, class: 'whisker' }), s('circle', { cx: x(x0.mid), cy: 14, r: 5, class: 'estimate' }));
     return svg;
   }
 
-  function renderPeak(v) {
-    const { d, m } = v;
+  function renderPeak() {
+    const m = model();
+    const all = tests(m);
     const body = $('#peak-body');
     body.textContent = '';
-    $('#peak-sub').textContent = `Each weekday's peak hours (${hh(d.peak.startHourUtc)} to ${hh(d.peak.endHourUtc)} UTC) are set against the quiet hours of the same day, so a model update or one bad day cannot tilt the result.`;
-    const p = m.peakTest;
-    const sp = m.speedTest;
-    if (!p) {
+    if (!all.length) {
       body.append(h('p', { class: 'empty-note' }, 'This comparison appears after three weekdays with readings in both peak and quiet hours.'));
-      return;
+      $('#peak-meta').textContent = '';
     }
-    const row = (label, figure, interval, said, plot) =>
-      h('div', { class: 'peak-row' }, h('p', { class: 'label' }, label), h('p', { class: 'peak-figure' }, figure, h('small', {}, interval)), h('div', { class: 'chart' }, plot), h('p', { class: 'peak-said' }, said));
-
-    const accDomain = Math.max(10, Math.ceil(Math.max(Math.abs(p.lo), Math.abs(p.hi)) / 5) * 5);
-    body.append(
-      row(
-        'Right answers at peak',
-        `${signed(p.diffPts)} pts`,
-        `95% interval ${signed(p.lo)} to ${signed(p.hi)}`,
-        p.lo > 0 || p.hi < 0 ? 'The interval clears zero: a real difference.' : 'The interval includes zero: no measurable difference.',
-        intervalPlot(p.diffPts, p.lo, p.hi, accDomain, ' pts'),
-      ),
-    );
-    if (sp) {
-      const mid = (sp.ratio - 1) * 100;
-      const lo = (sp.lo - 1) * 100;
-      const hi = (sp.hi - 1) * 100;
-      const spDomain = Math.max(30, Math.ceil(Math.max(Math.abs(lo), Math.abs(hi)) / 10) * 10);
+    for (const x of all) {
+      const said =
+        x.key === 'acc'
+          ? `${int.format(m.tests.acc.peak.answers)} answers at peak, ${int.format(m.tests.acc.quiet.answers)} in quiet hours.`
+          : x.key === 'speed'
+            ? `${x.peak} tokens/sec at peak, ${x.quiet} in quiet hours.`
+            : `${int.format(Math.round(x.peak))} tokens an answer at peak, ${int.format(Math.round(x.quiet))} in quiet hours.`;
       body.append(
-        row(
-          'Speed at peak',
-          `${signed(mid)}%`,
-          `95% interval ${signed(lo)}% to ${signed(hi)}%`,
-          `${sp.peakSpeed} tokens/sec at peak against ${sp.offSpeed} in quiet hours.`,
-          intervalPlot(mid, lo, hi, spDomain, '%'),
+        h(
+          'div',
+          { class: 'interval' },
+          h('p', { class: 'interval-figure' }, `${x.name} ${signed(x.mid)}${x.unit}`, h('small', {}, `${signed(x.lo)} to ${signed(x.hi)}`)),
+          h('span', { class: `tag${x.real ? ' real' : ''}` }, x.real ? 'Beyond noise' : 'Within noise'),
+          h('div', { class: 'chart' }, intervalPlot(x)),
+          h('p', { class: 'interval-said' }, said),
         ),
       );
     }
-    body.append(h('p', { class: 'peak-foot' }, `${p.days} weekdays compared: ${int.format(p.peak.answers)} answers at peak, ${int.format(p.off.answers)} in quiet hours.`));
-  }
+    if (all.length) {
+      const acc = all.find((x) => x.key === 'acc');
+      $('#peak-meta').textContent = acc ? `${acc.days} weekdays · sees ±${((acc.hi - acc.lo) / 2).toFixed(1)} pts` : '';
+    }
 
-  // ---- the ladder ---------------------------------------------------------
-
-  function renderLadder(v) {
-    const host = $('#ladder');
+    // Two distributions on one axis: speed at peak against speed in quiet hours.
+    const host = $('#dist');
+    const key = $('#dist-key');
     host.textContent = '';
-    const families = new Map();
-    for (const l of v.m.ladder) {
-      if (!families.has(l.family)) families.set(l.family, { title: l.title, rungs: [] });
-      families.get(l.family).rungs.push(l);
-    }
-    for (const f of families.values()) {
-      const box = h('div', { class: 'ladder-family' }, h('h3', {}, f.title));
-      for (const r of f.rungs) {
-        const share = r.answers ? r.right / r.answers : 0;
-        const fill = h('span', { class: 'rung-fill' });
-        fill.style.width = `${(share * 100).toFixed(1)}%`;
-        box.append(
-          h(
-            'div',
-            { class: 'rung', title: `${int.format(r.right)} of ${int.format(r.answers)} right` },
-            h('span', { class: 'rung-label' }, r.label),
-            h('span', { class: 'rung-track' }, fill),
-            h('span', { class: 'rung-value' }, r.answers ? pct(share, 0) : '–'),
-          ),
-        );
-      }
-      host.append(box);
-    }
-    let key = $('#ladder-key');
-    if (!key) {
-      key = h('div', { class: 'key', id: 'ladder-key' });
-      host.after(key);
-    }
     key.textContent = '';
-    key.append(h('span', { class: 'key-item' }, h('span', { class: 'sw sw-band' }), '30 to 70%: where a change shows most'));
-  }
-
-  // ---- day by day ---------------------------------------------------------
-
-  function renderDays(v) {
-    const { d, m } = v;
-    const host = $('#days-chart');
-    host.textContent = '';
-    const isAcc = state.metric === 'acc';
-    const days = m.days.filter((x) => (isAcc ? x.answers > 0 : x.speed));
-    if (days.length < 2) {
-      host.append(h('p', { class: 'empty-note' }, 'The daily chart starts after two days of readings.'));
-      return;
-    }
-    const W = Math.max(300, Math.round(host.clientWidth));
-    const narrow = W < 520;
-    const padL = 46;
-    const padR = narrow ? 52 : 66;
-    const top = 30;
-    const ph = narrow ? 170 : 220;
-    const H = top + ph + 30;
-    const n = days.length;
-    const step = (W - padL - padR) / (n - 1);
-    const x = (i) => padL + i * step;
-
-    const pts = days.map((day) => {
-      if (!isAcc) return { v: day.speed, lo: day.speed, hi: day.speed };
-      const w = wilson(day.right, day.answers);
-      return { v: w.p, lo: w.lo, hi: w.hi };
-    });
-    const base = isAcc ? m.right / m.answers : m.speed;
-    let lo = Math.min(base, ...pts.map((p) => p.lo));
-    let hi = Math.max(base, ...pts.map((p) => p.hi));
-    const pad = (hi - lo) * 0.12 || 0.05;
-    lo -= pad;
-    hi += pad;
-    if (isAcc) {
-      lo = Math.max(0, Math.floor(lo * 20) / 20);
-      hi = Math.min(1, Math.ceil(hi * 20) / 20);
-    } else {
-      lo = Math.max(0, Math.floor(lo / 5) * 5);
-      hi = Math.ceil(hi / 5) * 5;
-    }
-    const y = (val) => top + ph - ((val - lo) / (hi - lo)) * ph;
-    const show = (val) => (isAcc ? pct(val) : val.toFixed(1));
-
-    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, tabindex: '0', role: 'img', 'aria-label': `${isAcc ? 'Share of right answers' : 'Tokens per second'} for each of ${n} days. Use the arrow keys to read a day.` });
-    svg.append(s('text', { x: padL, y: 14, class: 'panel-title' }, isAcc ? 'Share of answers right, with 95% interval' : 'Output tokens per second'));
-
-    for (const t of niceTicks(lo, hi, 4)) {
-      svg.append(s('line', { x1: padL, y1: y(t), x2: W - padR, y2: y(t), class: 'grid-line' }));
-      svg.append(s('text', { x: padL - 8, y: y(t) + 4, 'text-anchor': 'end', class: 'axis-text' }, isAcc ? `${Math.round(t * 100)}%` : String(t)));
-    }
-
-    // Columns for official incidents.
-    const hits = days.map(() => []);
-    for (const inc of d.incidents || []) {
-      const from = String(inc.start).slice(0, 10);
-      const to = String(inc.end || d.generatedAt).slice(0, 10);
-      let first = -1;
-      let last = -1;
-      days.forEach((day, i) => {
-        if (day.d >= from && day.d <= to) {
-          if (first < 0) first = i;
-          last = i;
-          hits[i].push(inc.name);
-        }
+    const dist = m.dist && m.dist.speed;
+    if (!dist) return;
+    const W = 360;
+    const H = 150;
+    const padL = 8;
+    const padR = 8;
+    const top = 26;
+    const ph = 96;
+    const bins = dist.peak.length;
+    const max = Math.max(...dist.peak, ...dist.quiet) * 1.08 || 1;
+    const x = (i) => padL + (i / bins) * (W - padL - padR);
+    const xv = (v) => padL + ((v - dist.lo) / (dist.hi - dist.lo)) * (W - padL - padR);
+    const y = (v) => top + ph - (v / max) * ph;
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Distribution of speed. Median ${dist.peakMedian} tokens per second at peak, ${dist.quietMedian} in quiet hours.` });
+    svg.append(s('text', { x: padL, y: 11, class: 'axis-text' }, 'SPEED DISTRIBUTION, TOKENS/SEC'));
+    const steps = (values) => {
+      let dpath = `M${x(0).toFixed(1)} ${y(0).toFixed(1)}`;
+      values.forEach((v, i) => {
+        dpath += `L${x(i).toFixed(1)} ${y(v).toFixed(1)}L${x(i + 1).toFixed(1)} ${y(v).toFixed(1)}`;
       });
-      if (first >= 0) {
-        const x0 = Math.max(padL, x(first) - step / 2);
-        const x1 = Math.min(W - padR, x(last) + step / 2);
-        svg.append(s('rect', { x: x0, y: top, width: Math.max(2, x1 - x0), height: ph, class: 'incident' }));
-      }
-    }
-
-    svg.append(s('line', { x1: padL, y1: y(base), x2: W - padR, y2: y(base), class: 'avg-line' }));
-    if (isAcc) {
-      const upper = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.hi).toFixed(1)}`);
-      const lower = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.lo).toFixed(1)}`).reverse();
-      svg.append(s('polygon', { points: [...upper, ...lower].join(' '), class: 'band' }));
-    }
-    svg.append(s('polyline', { points: pts.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' '), class: 'line' }));
-    const end = pts[n - 1];
-    svg.append(s('circle', { cx: x(n - 1), cy: y(end.v), r: 5, class: 'dot' }));
-    svg.append(s('text', { x: x(n - 1) + 11, y: y(end.v) + 4, class: 'end-label' }, show(end.v)));
-
-    const every = Math.max(1, Math.ceil(n / (narrow ? 4 : 8) / 7) * 7);
-    for (let i = n - 1; i >= 0; i -= every) {
-      svg.append(s('text', { x: x(i), y: H - 8, 'text-anchor': i === n - 1 ? 'end' : 'middle', class: 'axis-text' }, dayFmt.format(new Date(`${days[i].d}T00:00:00Z`))));
-    }
-
-    const cross = s('line', { x1: 0, y1: top, x2: 0, y2: top + ph, class: 'cross' });
-    const mark = s('circle', { r: 5, class: 'dot', visibility: 'hidden' });
-    svg.append(cross, mark);
-
-    let at = null;
-    const focusDay = (i, cx, cy) => {
-      at = i;
-      if (i === null) {
-        cross.classList.remove('on');
-        mark.setAttribute('visibility', 'hidden');
-        return hideTip();
-      }
-      const day = days[i];
-      cross.setAttribute('x1', x(i));
-      cross.setAttribute('x2', x(i));
-      cross.classList.add('on');
-      mark.setAttribute('cx', x(i));
-      mark.setAttribute('cy', y(pts[i].v));
-      mark.setAttribute('visibility', 'visible');
-      const nodes = [tipHead(`${longDayFmt.format(new Date(`${day.d}T00:00:00Z`))} (UTC)`)];
-      if (day.answers) {
-        const w = wilson(day.right, day.answers);
-        nodes.push(tipRow('Right answers', pct(w.p)), tipRow('95% interval', `${pct(w.lo)} to ${pct(w.hi)}`));
-      }
-      if (day.speed) nodes.push(tipRow('Speed', `${day.speed.toFixed(1)} tok/s`));
-      nodes.push(tipRow('Answers', int.format(day.answers)));
-      if (day.failed) nodes.push(tipRow('Failed calls', int.format(day.failed)));
-      for (const name of hits[i]) nodes.push(tipFoot(name));
-      const box = svg.getBoundingClientRect();
-      const scale = box.width / W;
-      showTip(nodes, cx ?? box.left + x(i) * scale, cy ?? box.top + y(pts[i].v) * scale);
+      return `${dpath}L${x(bins).toFixed(1)} ${y(0).toFixed(1)}`;
     };
-    svg.addEventListener('pointermove', (e) => {
-      const box = svg.getBoundingClientRect();
-      const px = ((e.clientX - box.left) / box.width) * W;
-      focusDay(Math.max(0, Math.min(n - 1, Math.round((px - padL) / step))), e.clientX, e.clientY);
-    });
-    svg.addEventListener('pointerleave', () => focusDay(null));
-    svg.addEventListener('blur', () => focusDay(null));
-    svg.addEventListener('keydown', (e) => {
-      const move = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (e.key === 'Escape') return focusDay(null);
-      if (!move) return;
-      e.preventDefault();
-      focusDay(Math.max(0, Math.min(n - 1, (at ?? (move > 0 ? -1 : n)) + move)));
-    });
+    svg.append(s('path', { d: `${steps(dist.quiet)}Z`, class: 'fill-b' }), s('path', { d: `${steps(dist.peak)}Z`, class: 'fill-a' }));
+    svg.append(s('path', { d: steps(dist.quiet), class: 'step-b' }), s('path', { d: steps(dist.peak), class: 'step-a' }));
+    svg.append(s('line', { x1: padL, y1: top + ph, x2: W - padR, y2: top + ph, class: 'axis-line' }));
+    svg.append(s('line', { x1: xv(dist.peakMedian), y1: top - 2, x2: xv(dist.peakMedian), y2: top + ph, class: 'median-a' }), s('line', { x1: xv(dist.quietMedian), y1: top - 2, x2: xv(dist.quietMedian), y2: top + ph, class: 'median-b' }));
+    for (const t of niceTicks(dist.lo, dist.hi, 4)) svg.append(s('text', { x: xv(t), y: H - 8, 'text-anchor': 'middle', class: 'axis-text' }, String(t)));
     host.append(svg);
-
-    const anyIncident = hits.some((list) => list.length);
-    $('#days-sub').textContent = `Each point is one day in UTC${isAcc ? '. The band is the 95% interval' : ''}. The hairline is the average of all days.${anyIncident ? ` Red columns mark ${d.simulated ? 'a simulated incident' : "incidents from Anthropic's status page"}.` : ''}`;
+    key.append(
+      h('span', { class: 'key-item' }, h('span', { class: 'sw sw-a' }), `peak, median ${dist.peakMedian}`),
+      h('span', { class: 'key-item' }, h('span', { class: 'sw sw-b' }), `quiet, median ${dist.quietMedian}`),
+    );
   }
 
-  // ---- start --------------------------------------------------------------
+  // ---- question set ------------------------------------------------------
+
+  function paintTasks() {
+    const m = model();
+    const table = $('#tasks');
+    table.textContent = '';
+    const head = h('tr');
+    for (const [t, cls] of [['Question', ''], ['Level', 'level'], ['Right', ''], ['Answers', ''], ['Sec', ''], ['Tokens', ''], ['Tok/s', ''], [`${m.tasks[0] ? m.tasks[0].spark.length : 14}d trend`, '']]) head.append(h('th', { scope: 'col', class: cls || null }, t));
+    table.append(h('thead', {}, head));
+    const body = h('tbody');
+    for (const t of m.tasks) {
+      const st = shareStat(t.c[R], t.c[A]);
+      const fill = h('b');
+      fill.style.width = `${st ? (st.v * 100).toFixed(1) : 0}%`;
+      const pctText = h('span', {}, st ? `${(st.v * 100).toFixed(0)}%` : '–');
+      const spark = s('svg', { viewBox: '0 0 92 22', 'aria-hidden': 'true' });
+      const pts = t.spark.map(([n, k], i) => (n ? { i, v: k / n } : null)).filter(Boolean);
+      if (pts.length > 1) {
+        const x = (i) => 2 + (i / Math.max(1, t.spark.length - 1)) * 88;
+        const y = (v) => 20 - v * 18;
+        spark.append(s('line', { x1: 2, y1: y(0.5), x2: 90, y2: y(0.5), class: 'grid-line' }));
+        spark.append(s('polyline', { points: pts.map((p) => `${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' '), class: 'spark-line' }));
+        const end = pts[pts.length - 1];
+        spark.append(s('circle', { cx: x(end.i), cy: y(end.v), r: 2.2, class: 'spark-dot' }));
+      }
+      const tr = h(
+        'tr',
+        {},
+        h('td', {}, t.title),
+        h('td', { class: 'level' }, t.label),
+        h('td', {}, h('span', { class: 'passbar' }, h('i', {}, fill), pctText)),
+        h('td', {}, int.format(t.c[A])),
+        h('td', {}, t.c[MN] ? (t.c[MS] / t.c[MN] / 1000).toFixed(1) : '–'),
+        h('td', {}, t.c[TN] ? int.format(Math.round(t.c[TS] / t.c[TN])) : '–'),
+        h('td', {}, t.c[SN] ? (t.c[SS] / t.c[SN]).toFixed(1) : '–'),
+        h('td', {}, spark),
+      );
+      if (state.touched && state.touched.task === t.id) pctText.classList.add(state.touched.ok ? 'flash-up' : 'flash-down');
+      body.append(tr);
+    }
+    table.append(body);
+    $('#tasks-meta').textContent = `${m.tasks.length} questions · set ${state.data.suite.version} · effort ${state.data.suite.effort ?? 'default'} · a question near 50% shows a change most clearly`;
+  }
+
+  // ---- status ------------------------------------------------------------
+
+  function renderStatus() {
+    const d = state.data;
+    const m = model();
+    const nowEl = $('#status-now');
+    const meta = $('#status-meta');
+    const comps = $('#components');
+    comps.textContent = '';
+    if (d.simulated || !d.status) {
+      nowEl.textContent = d.simulated ? 'Shown on the live site' : 'Not connected yet';
+      nowEl.dataset.kind = 'none';
+      meta.textContent = d.simulated ? 'sample' : '';
+    } else {
+      const kind = { none: 'good', minor: 'warn', maintenance: 'warn', major: 'bad', critical: 'bad' }[d.status.indicator] || 'none';
+      const before = nowEl.dataset.kind;
+      nowEl.textContent = d.status.description || 'Unknown';
+      nowEl.dataset.kind = kind;
+      if (before && before !== kind) flash(nowEl, kind === 'good' ? 'flash-up' : 'flash-down');
+      meta.textContent = `read ${age(Date.now() - new Date(d.status.fetchedAt).getTime())} ago`;
+      for (const c of d.status.components || []) comps.append(h('li', {}, h('span', {}, c.name), h('b', {}, String(c.status).replace(/_/g, ' '))));
+    }
+
+    const strip = $('#uptime');
+    strip.textContent = '';
+    const hours = lastHours(m, 48);
+    const stampFmt = dateFmt({ weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+    let failed = 0;
+    let calls = 0;
+    hours.forEach((x, i) => {
+      const n = x.c[A] + x.c[F];
+      failed += x.c[F];
+      calls += n;
+      const kind = !n ? 'none' : !x.c[F] ? 'ok' : x.c[F] / n < 0.2 ? 'some' : 'many';
+      const tick = h('span', { class: `tick ${kind}${i === hours.length - 1 ? ' now' : ''}`, title: `${stampFmt.format(new Date(x.hour * 3600000))} ${clockName()}: ${n ? `${x.c[F]} of ${n} calls failed` : 'no calls'}` });
+      strip.append(tick);
+    });
+    strip.setAttribute('aria-label', `${failed} of ${calls} calls failed in the last 48 hours.`);
+    const key = $('#uptime-key');
+    key.textContent = '';
+    const item = (cls, text) => h('span', { class: 'key-item' }, h('span', { class: `sw ${cls}` }), text);
+    key.append(item('sw-ok', 'all answered'), item('sw-some', 'some failed'), item('sw-many', '20% or more failed'), h('span', { class: 'key-item' }, `${int.format(failed)} of ${int.format(calls)} failed`));
+
+    const list = $('#incidents');
+    list.textContent = '';
+    const incidents = [...(d.incidents || [])].sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 4);
+    const dayFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+    if (!incidents.length) list.append(h('li', {}, h('time', {}, '–'), h('span', {}, 'None in the last 120 days.')));
+    for (const inc of incidents) {
+      const name = inc.url && /^https:\/\//.test(inc.url) ? h('a', { href: inc.url, rel: 'noopener' }, inc.name) : h('span', {}, inc.name);
+      list.append(h('li', {}, h('time', { datetime: inc.start }, dayFmt.format(new Date(inc.start))), name));
+    }
+  }
+
+  // ---- header clocks and live state --------------------------------------
+
+  function tick() {
+    const d = state.data;
+    const now = new Date();
+    $('#c-utc').textContent = now.toISOString().slice(11, 19);
+    if (!d) return;
+    const m = model();
+    const last = now.getTime() - new Date(m.last).getTime();
+    $('#c-last').textContent = `${age(last)} ago`;
+    if (d.simulated) {
+      $('#c-next-name').textContent = 'Next sample';
+      $('#c-next').textContent = `${Math.max(0, Math.ceil((state.nextSample - now.getTime()) / 1000))}s`;
+    } else {
+      $('#c-next-name').textContent = 'Next probe';
+      const slot = (d.suite.slotMinutes || 5) * 60;
+      const left = slot - (Math.floor(now.getTime() / 1000) % slot);
+      $('#c-next').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    }
+    const live = $('#live');
+    const [stateName, word, title] = d.simulated
+      ? ['sample', 'SAMPLE STREAM', 'Simulated answers, sped up']
+      : state.fetchFailed
+        ? ['offline', 'OFFLINE', 'The data file could not be read']
+        : last < ((d.suite.slotMinutes || 5) * 4 + 5) * 60000
+          ? ['live', 'LIVE', 'Fresh answers are arriving']
+          : ['stale', 'STALE', `No new answer for ${age(last)}`];
+    live.dataset.state = stateName;
+    live.title = title;
+    $('#live-word').textContent = word;
+  }
+
+  // ---- sample stream: stands in for live data until real probes run ------
+
+  function gauss() {
+    return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+  }
+  function simulateAnswer(m) {
+    const now = new Date();
+    m._next = ((m._next ?? Math.floor(Math.random() * m.tasks.length)) + 1) % m.tasks.length;
+    const task = m.tasks[m._next];
+    const calls = m.total[A] + m.total[F];
+    if (Math.random() < (calls ? m.total[F] / calls : 0)) return { t: now.toISOString(), q: task.id, s: 'overloaded', ok: null, ms: null, tok: null };
+    const p = task.c[A] ? task.c[R] / task.c[A] : 0.5;
+    const tok = Math.max(60, Math.round((task.c[TN] ? task.c[TS] / task.c[TN] : 1500) * Math.exp(gauss() * 0.25)));
+    const mid = (m.hod[now.getUTCHours()] && m.hod[now.getUTCHours()].speed[1]) || (m.total[SN] ? m.total[SS] / m.total[SN] : 60);
+    const speed = mid * Math.exp(gauss() * 0.16);
+    return { t: now.toISOString(), q: task.id, s: 'answered', ok: Math.random() < p ? 1 : 0, ms: Math.round((tok / speed) * 1000 + 800), tok };
+  }
+  function applyAnswer(m, row) {
+    const c = zero();
+    if (row.s !== 'answered') c[F] = 1;
+    else {
+      c[A] = 1;
+      c[R] = row.ok;
+      if (row.ms) {
+        c[MN] = 1;
+        c[MS] = row.ms;
+        c[MQ] = row.ms * row.ms;
+      }
+      if (row.tok) {
+        c[TN] = 1;
+        c[TS] = row.tok;
+        c[TQ] = row.tok * row.tok;
+      }
+      if (row.ms && row.tok) {
+        const sp = row.tok / (row.ms / 1000);
+        c[SN] = 1;
+        c[SS] = sp;
+        c[SQ] = sp * sp;
+      }
+    }
+    const at = new Date(row.t);
+    addInto(m.total, c);
+    addInto(m.how[hourOfWeekUtc(at)], c);
+    const dayKey = row.t.slice(0, 10);
+    let day = m.days[m.days.length - 1];
+    if (!day || day.d !== dayKey) {
+      day = { d: dayKey, c: zero() };
+      m.days.push(day);
+    }
+    addInto(day.c, c);
+    const hourKey = row.t.slice(0, 13);
+    let hour = m.hourly[m.hourly.length - 1];
+    if (!hour || hour.t !== hourKey) {
+      hour = { t: hourKey, c: zero() };
+      m.hourly.push(hour);
+      if (m.hourly.length > 192) m.hourly.shift();
+    }
+    addInto(hour.c, c);
+    const task = m.tasks.find((t) => t.id === row.q);
+    if (task) {
+      addInto(task.c, c);
+      const sp = task.spark[task.spark.length - 1];
+      if (sp && row.s === 'answered') {
+        sp[0] += 1;
+        sp[1] += row.ok;
+      }
+    }
+    m.feed.unshift(row);
+    if (m.feed.length > 60) m.feed.length = 60;
+    m.last = row.t;
+    return { cell: hourOfWeekUtc(at), task: row.q, ok: row.ok };
+  }
+  function sampleLoop() {
+    const wait = 2200 + Math.random() * 3200;
+    state.nextSample = Date.now() + wait;
+    setTimeout(() => {
+      if (!document.hidden) {
+        const m = model();
+        state.touched = applyAnswer(m, simulateAnswer(m));
+        paintLive();
+        state.touched = null;
+      }
+      sampleLoop();
+    }, wait);
+  }
+
+  // ---- rendering ---------------------------------------------------------
+
+  // The parts that change with every new answer.
+  function paintLive() {
+    paintKpis();
+    paintFeed();
+    paintWeek();
+    renderSeries();
+    paintTasks();
+    renderStatus();
+    tick();
+  }
 
   function renderAll() {
-    const v = view();
+    const d = state.data;
+    $('#sample-banner').hidden = !d.simulated;
     renderControls();
-    renderWords(v);
-    renderTiles(v);
-    renderDial(v);
-    renderWeek(v);
-    renderPeak(v);
-    renderLadder(v);
-    renderDays(v);
+    renderFinding();
+    buildWeek();
+    renderPeak();
+    paintLive();
+    $('#m-count').textContent = String(d.suite.questions);
+    $('#method-meta').textContent = `every ${d.suite.slotMinutes || 5} min · ${d.suite.questions} questions an hour`;
+    const stamp = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' });
+    const foot = $('#foot-meta');
+    foot.textContent = `${d.simulated ? 'Simulated sample generated' : 'Data updated'} ${stamp.format(new Date(d.generatedAt))} UTC · question set ${d.suite.version} · effort ${d.suite.effort ?? 'default'}`;
+    if (d.repoUrl && /^https:\/\//.test(d.repoUrl)) foot.append(' · ', h('a', { href: d.repoUrl, rel: 'noopener' }, 'code and raw answers'));
   }
 
   function fail(message) {
-    $('#eyebrow').textContent = 'No readings to show';
-    const verdict = $('#verdict');
-    verdict.textContent = '';
-    verdict.append(h('strong', {}, 'The page has no data yet.'), ` ${message}`);
+    $('#finding-line').textContent = 'No readings to show yet.';
+    $('#finding-note').textContent = message;
+    $('#live-word').textContent = 'NO DATA';
   }
 
   async function load() {
@@ -892,7 +1179,49 @@
     return res.json();
   }
 
+  // On the live site: look for new answers once a minute.
+  async function poll() {
+    try {
+      const fresh = await load();
+      state.fetchFailed = false;
+      if (fresh && Array.isArray(fresh.models) && fresh.models.length && fresh.generatedAt !== state.data.generatedAt) {
+        const id = model().id;
+        state.data = fresh;
+        state.model = Math.max(0, fresh.models.findIndex((m) => m.id === id));
+        state.hoverSeries = false;
+        hideTip();
+        renderAll();
+      }
+    } catch {
+      state.fetchFailed = true;
+    }
+  }
+
+  // On the live site: read Anthropic's status page directly, if the browser may.
+  async function pollStatus() {
+    for (const host of ['https://status.claude.com', 'https://status.anthropic.com']) {
+      try {
+        const res = await fetch(`${host}/api/v2/summary.json`, { cache: 'no-store' });
+        if (!res.ok) continue;
+        const body = await res.json();
+        state.data.status = {
+          indicator: body.status && body.status.indicator,
+          description: body.status && body.status.description,
+          fetchedAt: new Date().toISOString(),
+          url: (body.page && body.page.url) || host,
+          components: (body.components || []).filter((c) => !c.group).slice(0, 12).map((c) => ({ name: String(c.name || '').slice(0, 60), status: c.status || 'unknown' })),
+        };
+        renderStatus();
+        return;
+      } catch {
+        /* blocked or offline: keep the copy the probe saved */
+      }
+    }
+  }
+
   async function start() {
+    setInterval(tick, 1000);
+    tick();
     let data;
     try {
       data = await load();
@@ -901,33 +1230,38 @@
       return;
     }
     if (!data || !Array.isArray(data.models) || !data.models.length) {
-      fail('The first hourly probe has not finished. Come back after 17 minutes past the hour.');
+      fail('The first probe has not finished. New answers arrive every five minutes.');
       return;
     }
     state.data = data;
     try {
-      const saved = JSON.parse(localStorage.getItem('sundial') || '{}');
-      if (saved.metric === 'acc' || saved.metric === 'speed') state.metric = saved.metric;
+      const saved = JSON.parse(localStorage.getItem('sundial2') || '{}');
+      if (METRIC_KEYS.includes(saved.metric)) state.metric = saved.metric;
+      if (['24h', '7d', '30d'].includes(saved.range)) state.range = saved.range;
       if (saved.clock === 'utc' || saved.clock === 'local') state.clock = saved.clock;
       const i = data.models.findIndex((m) => m.id === saved.model);
       if (i >= 0) state.model = i;
     } catch {
       /* storage is optional */
     }
+    buildKpis();
     renderAll();
 
-    let width = $('#days-chart').clientWidth;
+    let width = $('#series').clientWidth;
     new ResizeObserver(() => {
-      const now = $('#days-chart').clientWidth;
+      const now = $('#series').clientWidth;
       if (Math.abs(now - width) < 8) return;
       width = now;
-      renderDays(view());
-    }).observe($('#days-chart'));
+      state.hoverSeries = false;
+      renderSeries();
+    }).observe($('#series'));
 
-    setInterval(() => {
-      const hand = $('#hand');
-      if (hand) hand.setAttribute('transform', `rotate(${(nowHour(state.clock === 'local' ? OFFSET : 0) * 15).toFixed(2)} ${C} ${C})`);
-    }, 60000);
+    if (data.simulated) sampleLoop();
+    else {
+      setInterval(poll, 60000);
+      pollStatus();
+      setInterval(pollStatus, 120000);
+    }
   }
 
   start();
