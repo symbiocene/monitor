@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Claude Sundial</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="An independent hourly reading of Claude. Does answer quality or speed change with the time of day?">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..700,0..100,0..1;1,9..144,300..700,0..100,0..1&family=Jost:wght@300..600&family=DM+Mono:wght@300;400;500&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!--page-->
+<div class="bench" aria-hidden="true"></div>
+
+<header class="top wrap">
+  <a class="mark" href="#top" aria-label="Sundial, top of page">
+    <svg viewBox="0 0 40 40" aria-hidden="true">
+      <defs>
+        <linearGradient id="mark-brass" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#f8e0a0"/><stop offset=".5" stop-color="#d59a3c"/><stop offset="1" stop-color="#8a5c20"/>
+        </linearGradient>
+      </defs>
+      <path d="M4 28a16 16 0 0 1 32 0" fill="none" stroke="url(#mark-brass)" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M20 28 31 9v19z" fill="url(#mark-brass)"/>
+      <path d="M2 33h36" stroke="url(#mark-brass)" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M8.7 16.7l2 2M20 7v3M4.6 22.4l2.7.9" stroke="url(#mark-brass)" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>
+    <span>Sundial</span>
+  </a>
+  <p class="unofficial">An independent reading of Claude. Not affiliated with Anthropic.</p>
+</header>
+
+<div class="wrap" id="sample-banner" hidden>
+  <div class="sample" role="note">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10v5M12 17.6v.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+    <p><strong>Sample data.</strong> Every number on this page is simulated to show how Sundial will look. No real reading has been taken yet.</p>
+  </div>
+</div>
+
+<div class="bar-holder">
+  <div class="wrap">
+    <div class="bar" role="group" aria-label="Choose what every chart shows">
+      <div class="ctl">
+        <span class="ctl-name" id="lbl-model">Model</span>
+        <div class="seg" id="ctl-model" role="group" aria-labelledby="lbl-model"></div>
+      </div>
+      <div class="ctl">
+        <span class="ctl-name" id="lbl-metric">Reading</span>
+        <div class="seg" id="ctl-metric" role="group" aria-labelledby="lbl-metric"></div>
+      </div>
+      <div class="ctl">
+        <span class="ctl-name" id="lbl-clock">Clock</span>
+        <div class="seg" id="ctl-clock" role="group" aria-labelledby="lbl-clock"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<main class="wrap" id="top">
+
+  <section class="hero">
+    <div class="hero-text">
+      <p class="eyebrow" id="eyebrow">Loading the latest reading</p>
+      <h1>Does Claude think better <em>while the world sleeps?</em></h1>
+      <p class="verdict" id="verdict"></p>
+      <p class="verdict-note" id="verdict-note"></p>
+    </div>
+
+    <figure class="dial-wrap">
+      <div class="dial" id="dial" tabindex="0" role="img" aria-label="Twenty-four hour dial">
+        <div class="bezel"></div>
+        <svg id="dial-svg" viewBox="0 0 500 500" aria-hidden="true"></svg>
+        <div class="readout" id="readout" aria-live="polite">
+          <span class="readout-label" id="ro-label"></span>
+          <span class="readout-value" id="ro-value"></span>
+          <span class="readout-sub" id="ro-sub"></span>
+        </div>
+      </div>
+      <figcaption class="key" id="dial-key"></figcaption>
+    </figure>
+  </section>
+
+  <section class="plate tiles" aria-label="The last 24 hours">
+    <div class="tile">
+      <p class="label">Right answers, last 24 hours</p>
+      <p class="tile-value" id="t-acc">–</p>
+      <p class="tile-note" id="t-acc-note"></p>
+    </div>
+    <div class="tile">
+      <p class="label">Speed, last 24 hours</p>
+      <p class="tile-value" id="t-speed">–</p>
+      <p class="tile-note" id="t-speed-note"></p>
+    </div>
+    <div class="tile">
+      <p class="label">Questions answered, last 24 hours</p>
+      <p class="tile-value" id="t-up">–</p>
+      <p class="tile-note" id="t-up-note"></p>
+    </div>
+    <div class="tile">
+      <p class="label">Anthropic's own status page</p>
+      <p class="tile-status" id="t-status">–</p>
+      <p class="tile-note" id="t-status-note"></p>
+    </div>
+  </section>
+
+  <section class="plate" aria-labelledby="week-h">
+    <header class="plate-head">
+      <h2 id="week-h">The week, hour by hour</h2>
+      <p id="week-sub"></p>
+    </header>
+    <div class="heat-scroll">
+      <div class="heat" id="heat" tabindex="0" role="img" aria-label="Hour of the week grid"></div>
+    </div>
+    <div class="key" id="heat-key"></div>
+    <details class="table-view">
+      <summary>Show the hours as a table</summary>
+      <div class="table-scroll"><table id="hours-table"></table></div>
+    </details>
+  </section>
+
+  <div class="pair">
+    <section class="plate" aria-labelledby="peak-h">
+      <header class="plate-head">
+        <h2 id="peak-h">Peak hours against quiet hours</h2>
+        <p id="peak-sub"></p>
+      </header>
+      <div id="peak-body"></div>
+    </section>
+
+    <section class="plate" aria-labelledby="ladder-h">
+      <header class="plate-head">
+        <h2 id="ladder-h">Where the questions bite</h2>
+        <p>Share of right answers for each kind of question. A question near 50% shows a change most clearly. One near 0% or 100% shows nothing.</p>
+      </header>
+      <div class="ladder" id="ladder"></div>
+    </section>
+  </div>
+
+  <section class="plate" aria-labelledby="days-h">
+    <header class="plate-head">
+      <h2 id="days-h">Day by day</h2>
+      <p id="days-sub">Each point is one day in UTC. The band is the 95% interval. The hairline is the average of all days.</p>
+    </header>
+    <div class="chart" id="days-chart"></div>
+  </section>
+
+  <section class="method" id="method" aria-labelledby="method-h">
+    <h2 id="method-h">How the reading is taken</h2>
+    <div class="method-cols">
+      <div>
+        <h3>The same questions, every hour</h3>
+        <p>At 17 minutes past each hour a scheduled job asks Claude the same <span id="m-count">12</span> questions: long multiplication, tracing a short program, a register machine, tracking swaps, a shortest route and counting letters.</p>
+        <p>Each question has one exact answer and is graded by code. Tools are switched off and the effort setting is pinned, so the hour is the only thing that changes between readings.</p>
+      </div>
+      <div>
+        <h3>What it can't tell you</h3>
+        <p>It asks through Claude Code's headless mode, on one account, from one data centre. The chat apps add their own instructions and may behave differently.</p>
+        <p>Puzzles stand in for real work. A dip here suggests a dip elsewhere and does not prove one. Small effects also need time: one week can see a gap of about seven points between peak and quiet hours, a month about four.</p>
+      </div>
+      <div>
+        <h3>What it costs</h3>
+        <p>Nothing beyond a Claude plan. The probe signs in with the plan's own token, GitHub runs the schedule and hosts this page for free, and every answer is kept in a public log.</p>
+        <p id="m-repo" hidden>The code, the questions and every recorded answer are in <a id="m-repo-link" href="#">the repository</a>.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>Sundial is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic. Claude is a trademark of Anthropic, PBC.</p>
+  <p id="foot-meta"></p>
+</footer>
+
+<div class="tip" id="tip" hidden></div>
+<!--/page-->
+<script src="app.js"></script>
+</body>
+</html>

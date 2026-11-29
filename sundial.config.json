@@ -1,0 +1,26 @@
+{
+  "name": "Sundial",
+  "repoUrl": "",
+
+  "models": ["claude-sonnet-5-5"],
+  "effort": "medium",
+  "runner": "github-actions",
+  "timeoutSeconds": 300,
+
+  "cliFlags": ["--safe-mode", "--no-session-persistence", "--disable-slash-commands"],
+  "systemPrompt": "You are answering one self-contained reasoning question. Work it out yourself. Do not ask questions back.",
+
+  "suite": {
+    "seed": "sundial-2026-11",
+    "families": ["multiply", "trace", "register", "shuffle", "path", "count"],
+    "rungs": [3, 5],
+    "rungsByFamily": {},
+    "instances": 1
+  },
+
+  "peak": {
+    "days": [1, 2, 3, 4, 5],
+    "startHourUtc": 13,
+    "endHourUtc": 21
+  }
+}

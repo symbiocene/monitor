@@ -1,0 +1,21 @@
+{
+  "name": "sundial",
+  "version": "0.1.0",
+  "description": "An independent hourly reading of Claude: does answer quality or speed change with the time of day?",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "probe": "node probe/run.mjs",
+    "probe:dry": "node probe/run.mjs --dry-run",
+    "calibrate": "node probe/calibrate.mjs",
+    "status": "node scripts/fetch-status.mjs",
+    "aggregate": "node scripts/aggregate.mjs",
+    "simulate": "node scripts/simulate.mjs",
+    "serve": "node scripts/serve.mjs",
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}

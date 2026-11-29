@@ -1,0 +1,90 @@
+name: Hourly reading
+
+# Every hour: ask Claude the question set, save the answers, rebuild the
+# summary and publish the site. A push that changes the site republishes it
+# without taking a reading.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "scripts/**"
+      - "sundial.config.json"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: sundial
+  cancel-in-progress: false
+
+jobs:
+  reading:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Check the code
+        id: check
+        run: npm test
+
+      - name: Install Claude Code
+        if: github.event_name != 'push'
+        run: npm install -g @anthropic-ai/claude-code
+
+      # Signs in with the Claude plan's own token, so a reading draws on the
+      # plan's usage allowance and adds no API bill.
+      - name: Take the reading
+        if: github.event_name != 'push'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DISABLE_AUTOUPDATER: "1"
+        run: node probe/run.mjs
+
+      - name: Read Anthropic's status feed
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        run: node scripts/fetch-status.mjs
+
+      - name: Build the summary
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        run: node scripts/aggregate.mjs
+
+      - name: Save the answers
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        run: |
+          git config user.name "sundial"
+          git config user.email "sundial@users.noreply.github.com"
+          git add data site/data
+          if git diff --cached --quiet; then
+            echo "Nothing new to save."
+          else
+            git commit -m "reading $(date -u +%Y-%m-%dT%H:%MZ)"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - uses: actions/configure-pages@v6
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+
+      - uses: actions/upload-pages-artifact@v5
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        with:
+          path: site
+
+      - id: deploy
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        uses: actions/deploy-pages@v5
