@@ -2,13 +2,14 @@
   "name": "Sundial",
   "repoUrl": "",
 
-  "models": ["claude-sonnet-5-5"],
-  "effort": "medium",
+  "models": ["claude-fable-5-2", "claude-sonnet-5-5"],
+  "efforts": ["low", "medium", "high"],
   "runner": "github-actions",
   "timeoutSeconds": 300,
 
   "schedule": {
-    "slotMinutes": 5
+    "slotMinutes": 5,
+    "effortMode": "rotate"
   },
 
   "cliFlags": ["--safe-mode", "--no-session-persistence", "--disable-slash-commands"],
@@ -20,11 +21,5 @@
     "rungs": [3, 5],
     "rungsByFamily": {},
     "instances": 1
-  },
-
-  "peak": {
-    "days": [1, 2, 3, 4, 5],
-    "startHourUtc": 13,
-    "endHourUtc": 21
   }
 }

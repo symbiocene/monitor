@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { FAMILY_NAMES, RUNG_COUNT, makeTask, rungLabel } from './tasks.mjs';
 import { grade } from './grade.mjs';
 import { callClaude, cliVersion } from './claude.mjs';
+import { effortsOf } from './plan.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PER_RUNG = 3;
@@ -33,11 +34,13 @@ async function main() {
   const path = join(ROOT, 'sundial.config.json');
   const config = JSON.parse(await readFile(path, 'utf8'));
   const model = config.models[0];
+  const levels = effortsOf(config);
+  const effort = levels[Math.floor(levels.length / 2)];
   if (!(await cliVersion())) throw new Error('Claude Code is not installed or not on the PATH.');
 
   const families = config.suite?.families?.length ? config.suite.families : FAMILY_NAMES;
   const chosen = {};
-  console.log(`Calibrating against ${model} at effort ${config.effort}: ${families.length * RUNG_COUNT * PER_RUNG} questions.\n`);
+  console.log(`Calibrating against ${model} at effort ${effort}: ${families.length * RUNG_COUNT * PER_RUNG} questions.\n`);
 
   for (const family of families) {
     const rates = [];
@@ -47,7 +50,7 @@ async function main() {
       for (let k = 0; k < PER_RUNG; k++) {
         // Instances 100+ are never part of the hourly question set.
         const task = makeTask(config.suite?.seed ?? 'sundial', family, rung, 100 + k);
-        const call = await callClaude({ prompt: task.prompt, model, effort: config.effort, systemPrompt: config.systemPrompt, flags: config.cliFlags ?? [], timeoutMs: (config.timeoutSeconds ?? 300) * 1000 });
+        const call = await callClaude({ prompt: task.prompt, model, effort, systemPrompt: config.systemPrompt, flags: config.cliFlags ?? [], timeoutMs: (config.timeoutSeconds ?? 300) * 1000 });
         if (call.status === 'auth' || call.status === 'limit') throw new Error(`Stopped: ${call.detail}`);
         if (call.status !== 'answered') continue;
         answered++;

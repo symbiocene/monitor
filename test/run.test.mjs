@@ -15,13 +15,12 @@ const config = {
   cliFlags: ['--safe-mode', '--no-session-persistence'],
   systemPrompt: 'Answer the question.',
   suite: { seed: 'unit-test', families: ['multiply', 'count'], rungs: [1, 2] },
-  peak: { days: [1, 2, 3, 4, 5], startHourUtc: 13, endHourUtc: 21 },
 };
 
-function reading(mode, extraArgs = ['--all']) {
+function reading(mode, extraArgs = ['--all'], overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sundial-'));
   const suite = buildSuite(config);
-  writeFileSync(join(dir, 'config.json'), JSON.stringify(config));
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ ...config, ...overrides }));
   writeFileSync(join(dir, 'answers.json'), JSON.stringify(Object.fromEntries(suite.tasks.map((t) => [t.prompt, t.answer]))));
   const res = spawnSync('node', [join(ROOT, 'probe/run.mjs'), '--config', join(dir, 'config.json'), '--out', join(dir, 'runs'), ...extraArgs], {
     encoding: 'utf8',
@@ -59,6 +58,22 @@ test('a reading asks every question once and grades it', () => {
     assert.equal(a[a.indexOf('--effort') + 1], 'medium');
     assert.equal(a[a.indexOf('--output-format') + 1], 'json');
   }
+});
+
+test('with several effort levels, each question is asked once at a dealt level', () => {
+  const { res, rows, argv } = reading('right', ['--all'], { effort: undefined, efforts: ['low', 'high'] });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(rows.length, 4);
+  assert.equal(new Set(rows.map((r) => r.task)).size, 4);
+  assert.deepEqual(rows.map((r) => r.effort).sort(), ['high', 'high', 'low', 'low']);
+  assert.deepEqual(argv.map((a) => a[a.indexOf('--effort') + 1]).sort(), ['high', 'high', 'low', 'low']);
+});
+
+test('a model the plan cannot use is skipped without failing the job', () => {
+  const { res, rows } = reading('nomodel');
+  assert.equal(res.status, 0);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'nomodel');
 });
 
 test('a wrong answer is recorded as wrong, not as a failure', () => {
@@ -103,6 +118,8 @@ test('failure sorting', () => {
   assert.equal(classifyFailure('API Error: 429 rate_limit_error'), 'limit');
   assert.equal(classifyFailure('OAuth token has expired'), 'auth');
   assert.equal(classifyFailure('something odd'), 'error');
+  assert.equal(classifyFailure('API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-fable-5-2"}}'), 'nomodel');
+  assert.equal(classifyFailure('The model claude-fable-5-2 is not available on your plan'), 'nomodel');
 });
 
 test('output parsing tolerates log lines and array output', () => {

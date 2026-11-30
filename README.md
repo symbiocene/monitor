@@ -6,22 +6,26 @@ Sundial is not affiliated with Anthropic.
 
 ## How it works
 
-Every five minutes a scheduled job:
+Every five minutes, 24 hours a day and seven days a week, a scheduled job:
 
-1. asks Claude the one question that is due, through Claude Code's headless mode (`claude -p`), with tools switched off and the effort setting pinned. The set has 12 questions, so each is asked once an hour;
+1. asks each model the one question that is due, through Claude Code's headless mode (`claude -p`), with tools switched off. The set has 12 questions, so each is asked once an hour. Out of the box it probes Claude Fable 5.2 and Claude Sonnet 5.5;
 2. grades the answer with plain code, since every question has one exact answer;
 3. appends one line to `data/runs/<date>.jsonl` and commits it;
 4. rebuilds the summary from the whole log and publishes the site.
 
 A late or skipped run catches up on the questions it missed in that hour.
 
-The site is a live console. It shows the last 24 hours against the long-run average, a time series with 95% ranges, every hour of the week compared with the model's own average, each weekday's peak hours set against the quiet hours of the same day, the spread of speed at peak and in quiet hours, a per-question table and a feed of the latest answers. It checks for new data once a minute and flashes what changed.
+**Effort levels.** Each hour the 12 questions are dealt across the effort levels in `efforts` (low, medium and high by default) in a fresh random order. Every level is sampled around the clock, no question is tied to one level or one hour, and usage stays at one set an hour. Set `schedule.effortMode` to `every` to ask each question at every level each hour instead, at three times the usage.
+
+**Around the clock.** There is no fixed "peak hours" window. Each hour, and each quarter of the day, is compared with the rest of the same day and averaged over days, so a model update or one bad day cannot tilt the result. Weekends are compared with weekdays, and every one of the 168 hours of the week is shown against the model's own average.
+
+The site is a live console. It shows a 24-hour dial, the last 24 hours against the long-run average, a time series with 95% ranges, every hour of the week, each part of the day against the rest of that day, a breakdown by effort level, a per-question table and a feed of the latest answers. It checks for new data once a minute and flashes what changed.
 
 ## What it costs
 
 No API bill. The probe signs in with your Claude plan's own token, so each question draws on the plan's usage allowance. GitHub runs the schedule and hosts the page on its free tier for public repositories.
 
-One model at the default settings is 288 questions a day. If that eats too much of your plan, edit `sundial.config.json`: lower `effort`, or list fewer `suite.families`. A question that hits the plan's limit is left out of the results.
+The default settings are two models at 288 questions a day each, 576 in all, a third of them at high effort. Fable draws more of a plan's allowance than Sonnet. If that is too much, edit `sundial.config.json`: list one model, drop `high` from `efforts`, or list fewer `suite.families`. A question that hits the plan's limit is left out of the results, and a model your plan cannot use is skipped.
 
 Check Anthropic's terms for your plan before running this on a schedule.
 
@@ -77,10 +81,11 @@ Node 22 or later. No dependencies.
 
 - One account, one data centre, Claude Code's headless mode. The chat apps add their own instructions and may behave differently.
 - Puzzles stand in for real work.
-- Small effects need time. With 12 questions an hour, one week can detect a gap of about seven points between peak and quiet hours, and a month about four.
+- Small effects need time. With 12 questions an hour, a quarter of the day can be told apart from the rest by about seven points after a week and about four after a month. A single hour, or a single effort level, needs several times longer.
+- With 24 hours, four parts of the day and several effort levels all being compared, chance alone will make something stand out now and then. The site only calls an hour different when it clears a stricter bar than the usual 95%.
 - Speed is output tokens divided by the whole reply time, so it includes the wait before the first token.
 - The week grid colours an hour only as far as its gap from the average exceeds chance. A grey grid means no pattern.
-- Changing the question set, the effort or the model starts a new series. The question set's version is stored with every answer.
+- Changing the question set or the model starts a new series. The question set's version is stored with every answer.
 
 ## Licence
 

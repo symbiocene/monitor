@@ -20,6 +20,7 @@ const fail = (result, subtype = 'success') => {
 
 if (mode === 'limit') fail("You've hit your limit · resets 3pm (UTC)");
 if (mode === 'overloaded') fail('API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', 'error_during_execution');
+if (mode === 'nomodel') fail('API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: ' + model + '"}}', 'error_during_execution');
 if (mode === 'auth') {
   console.error('Invalid API key · Please run /login');
   process.exit(1);

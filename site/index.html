@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Claude Sundial</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="description" content="An independent monitor of Claude. Does answer quality or speed change with the time of day?">
+<meta name="description" content="An independent monitor of Claude, around the clock. Does answer quality or speed change with the time of day?">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap">
@@ -13,10 +13,12 @@
 </head>
 <body>
 <!--page-->
+<div class="bg" aria-hidden="true"></div>
+
 <header class="status" id="top">
   <div class="wrap status-in">
     <a class="brand" href="#top" aria-label="Sundial, top of page"><span class="brand-mark" aria-hidden="true"></span>SUNDIAL</a>
-    <span class="brand-sub">Independent Claude monitor</span>
+    <span class="brand-sub">Independent Claude monitor · 24/7</span>
     <span class="live" id="live" title=""><i class="live-dot" aria-hidden="true"></i><b id="live-word">LOADING</b></span>
     <dl class="clocks">
       <div><dt>UTC</dt><dd id="c-utc">--:--:--</dd></div>
@@ -32,6 +34,7 @@
 
 <div class="wrap filters" role="group" aria-label="Choose what every chart shows">
   <div class="ctl"><span class="ctl-name" id="lbl-model">Model</span><div class="seg" id="ctl-model" role="group" aria-labelledby="lbl-model"></div></div>
+  <div class="ctl" id="ctl-effort-wrap"><span class="ctl-name" id="lbl-effort">Effort</span><div class="seg" id="ctl-effort" role="group" aria-labelledby="lbl-effort"></div></div>
   <div class="ctl"><span class="ctl-name" id="lbl-range">Range</span><div class="seg" id="ctl-range" role="group" aria-labelledby="lbl-range"></div></div>
   <div class="ctl"><span class="ctl-name" id="lbl-clock">Clock</span><div class="seg" id="ctl-clock" role="group" aria-labelledby="lbl-clock"></div></div>
   <p class="unofficial">Not affiliated with Anthropic</p>
@@ -39,13 +42,24 @@
 
 <main class="wrap grid">
 
-  <section class="panel span-12 finding" aria-labelledby="finding-h">
-    <div class="finding-text">
-      <h1 class="ph-title" id="finding-h">Finding: peak hours against quiet hours</h1>
-      <p class="finding-line" id="finding-line">Loading the latest readings.</p>
-      <p class="finding-note" id="finding-note"></p>
-    </div>
+  <section class="panel span-7 finding" aria-labelledby="finding-h">
+    <h1 class="ph-title" id="finding-h">Finding: around the clock, all seven days</h1>
+    <p class="finding-line" id="finding-line">Loading the latest readings.</p>
+    <p class="finding-note" id="finding-note"></p>
     <div class="deltas" id="deltas"></div>
+  </section>
+
+  <section class="panel span-5 dial-panel" aria-labelledby="dial-h">
+    <header class="ph"><h2 class="ph-title" id="dial-h">The 24 hours</h2><span class="ph-meta" id="dial-meta"></span></header>
+    <div class="dial" id="dial" tabindex="0" role="img" aria-label="Twenty-four hour dial">
+      <svg id="dial-svg" viewBox="0 0 440 440" aria-hidden="true"></svg>
+      <div class="readout" id="readout" aria-live="polite">
+        <span class="readout-label" id="ro-label"></span>
+        <span class="readout-value" id="ro-value"></span>
+        <span class="readout-sub" id="ro-sub"></span>
+      </div>
+    </div>
+    <div class="key" id="dial-key"></div>
   </section>
 
   <section class="span-12 kpis" id="kpis" role="group" aria-label="Last 24 hours. Choose a reading to chart."></section>
@@ -64,7 +78,7 @@
   </section>
 
   <section class="panel span-8" aria-labelledby="week-h">
-    <header class="ph"><h2 class="ph-title" id="week-h">Hour of day and day of week</h2><span class="ph-meta" id="week-meta"></span></header>
+    <header class="ph"><h2 class="ph-title" id="week-h">Every hour of the week</h2><span class="ph-meta" id="week-meta"></span></header>
     <div class="week-scroll">
       <div class="week" id="week">
         <div class="profile" id="profile" role="img"></div>
@@ -78,11 +92,17 @@
     </details>
   </section>
 
-  <section class="panel span-4" aria-labelledby="peak-h">
-    <header class="ph"><h2 class="ph-title" id="peak-h">Peak against quiet, same day</h2><span class="ph-meta" id="peak-meta"></span></header>
-    <div id="peak-body"></div>
+  <section class="panel span-4" aria-labelledby="clock-h">
+    <header class="ph"><h2 class="ph-title" id="clock-h">Part of day against the rest of that day</h2><span class="ph-meta" id="clock-meta"></span></header>
+    <div id="clock-body"></div>
     <div class="chart" id="dist"></div>
     <div class="key" id="dist-key"></div>
+  </section>
+
+  <section class="panel span-12" aria-labelledby="effort-h">
+    <header class="ph"><h2 class="ph-title" id="effort-h">By effort level</h2><span class="ph-meta" id="effort-meta"></span></header>
+    <div class="table-scroll"><table class="data efforts" id="efforts"></table></div>
+    <p class="panel-note" id="effort-note"></p>
   </section>
 
   <section class="panel span-8" aria-labelledby="tasks-h">
@@ -104,10 +124,10 @@
   <section class="panel span-12 method" aria-labelledby="method-h">
     <header class="ph"><h2 class="ph-title" id="method-h">Method</h2><span class="ph-meta" id="method-meta"></span></header>
     <div class="method-cols">
-      <div><h3>Probe</h3><p>Every five minutes a scheduled job asks Claude one question from a fixed set of <span id="m-count">12</span>, so each question is asked once an hour. It runs through Claude Code's headless mode with tools off and the effort setting pinned.</p></div>
-      <div><h3>Grading</h3><p>Each question has one exact answer: a product, a program's output, a shortest route, a count. Code checks it. No model judges a model.</p></div>
-      <div><h3>Statistics</h3><p>Each weekday's peak hours are compared with the quiet hours of the same day. Intervals are 95%. The grid colours an hour only as far as its gap exceeds chance.</p></div>
-      <div><h3>Limits</h3><p>One account, one data centre, headless mode. The chat apps add their own instructions and may differ. Puzzles stand in for real work.</p></div>
+      <div><h3>Probe</h3><p>Every five minutes, 24 hours a day and seven days a week, a scheduled job asks each model one question from a fixed set of <span id="m-count">12</span>. Each question is asked once an hour, through Claude Code's headless mode with tools off.</p></div>
+      <div><h3>Effort</h3><p id="m-effort">Each hour the questions are dealt across the effort levels in a fresh random order, so every level is sampled around the clock without extra usage.</p></div>
+      <div><h3>Statistics</h3><p>Each hour, and each quarter of the day, is compared with the rest of the same day, then averaged over days. Intervals are 95%. An hour counts as different only if it stands out after scanning all 24.</p></div>
+      <div><h3>Limits</h3><p>One account, one data centre, headless mode. The chat apps add their own instructions and may differ. Puzzles with one exact answer stand in for real work.</p></div>
     </div>
   </section>
 </main>

@@ -1,24 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CELL_FIELDS, hourOfWeek, isPeak, modelLabel, quantiles, summarize } from '../scripts/aggregate.mjs';
-import { simulateRows } from '../scripts/simulate.mjs';
+import { CELL_FIELDS, hourOfWeek, modelLabel, quantiles, summarize } from '../scripts/aggregate.mjs';
+import { simulateRows, simulatedBusy } from '../scripts/simulate.mjs';
 
-const config = { name: 'T', effort: 'medium', models: ['claude-sonnet-5-5'], suite: { seed: 'unit-test', rungs: [3, 5] }, peak: { days: [1, 2, 3, 4, 5], startHourUtc: 13, endHourUtc: 21 } };
-const row = (ts, extra = {}) => ({ ts, run: ts.slice(0, 13), model: 'claude-sonnet-5-5', resolved: 'claude-sonnet-5-5', task: 'multiply-3', family: 'multiply', rung: 3, status: 'answered', ok: true, api_ms: 2000, wall_ms: 2500, out_tok: 100, ...extra });
+const config = { name: 'T', models: ['claude-sonnet-5-5'], efforts: ['low', 'medium', 'high'], suite: { seed: 'unit-test', rungs: [3, 5] } };
+const row = (ts, extra = {}) => ({ ts, run: ts.slice(0, 13), model: 'claude-sonnet-5-5', resolved: 'claude-sonnet-5-5', effort: 'medium', task: 'multiply-3', family: 'multiply', rung: 3, status: 'answered', ok: true, api_ms: 2000, wall_ms: 2500, out_tok: 100, ...extra });
 const F = Object.fromEntries(CELL_FIELDS.map((name, i) => [name, i]));
 
 test('hour of the week starts on Monday 00:00 UTC', () => {
   assert.equal(hourOfWeek(new Date('2026-11-23T00:10:00Z')), 0); // a Monday
   assert.equal(hourOfWeek(new Date('2026-11-23T13:30:00Z')), 13);
   assert.equal(hourOfWeek(new Date('2026-11-29T23:59:00Z')), 167); // Sunday
-});
-
-test('peak hours are weekdays 13:00 to 21:00 UTC', () => {
-  assert.equal(isPeak(new Date('2026-11-23T13:00:00Z'), config.peak), true);
-  assert.equal(isPeak(new Date('2026-11-23T20:59:00Z'), config.peak), true);
-  assert.equal(isPeak(new Date('2026-11-23T21:00:00Z'), config.peak), false);
-  assert.equal(isPeak(new Date('2026-11-28T15:00:00Z'), config.peak), false); // Saturday
-  assert.equal(isPeak(new Date('2026-11-23T02:00:00Z'), { days: [1], startHourUtc: 22, endHourUtc: 4 }), true);
 });
 
 test('model names read naturally', () => {
@@ -33,43 +25,56 @@ test('quantiles interpolate', () => {
   assert.deepEqual(quantiles([], [0.5]), [null]);
 });
 
-test('summary counts answers, failures, time, tokens and speed, and leaves plan-limit rows out', () => {
+test('summary counts answers, failures, time, tokens and speed, and leaves out rows that say nothing about the service', () => {
   const rows = [
     row('2026-11-23T13:17:05Z'),
     row('2026-11-23T13:22:35Z', { ok: false, api_ms: 4000, out_tok: 400 }),
     row('2026-11-23T14:17:05Z', { status: 'overloaded', ok: null }),
     row('2026-11-23T15:17:05Z', { status: 'limit', ok: null }),
     row('2026-11-23T16:17:05Z', { status: 'auth', ok: null }),
+    row('2026-11-23T16:22:05Z', { status: 'nomodel', ok: null }),
   ];
   const s = summarize(rows, config);
-  assert.equal(s.schema, 2);
+  assert.equal(s.schema, 3);
   assert.equal(s.simulated, false);
+  assert.deepEqual(s.suite.efforts, ['low', 'medium', 'high']);
   assert.equal(s.models.length, 1);
-  const m = s.models[0];
-  assert.equal(m.label, 'Claude Sonnet 5.5');
+  const entry = s.models[0];
+  assert.equal(entry.label, 'Claude Sonnet 5.5');
+  assert.deepEqual(entry.efforts, ['medium']);
+  assert.deepEqual(Object.keys(entry.series), ['all']); // one level needs no breakdown
+  const m = entry.series.all;
   assert.equal(m.total[F.answers], 2);
   assert.equal(m.total[F.right], 1);
   assert.equal(m.total[F.failed], 1);
-  assert.equal(m.total[F.speedN], 2);
   assert.equal(m.total[F.speedSum], 150); // 50 + 100 tokens per second
   assert.equal(m.total[F.msSum], 6000);
   assert.equal(m.total[F.tokSum], 500);
-  assert.equal(m.total[F.tokSq], 100 * 100 + 400 * 400);
-  assert.equal(m.how.length, 168);
   assert.equal(m.how[13][F.answers], 2);
   assert.equal(m.how[14][F.failed], 1);
   assert.equal(m.hours, 2);
   assert.deepEqual(m.hourly.map((h) => h.t), ['2026-11-23T13', '2026-11-23T14']);
   assert.equal(m.days.length, 1);
-  assert.equal(m.tasks.length, 1);
+  assert.equal(m.days[0].c[F.answers], 2);
   assert.equal(m.tasks[0].label, '5 × 5 digits');
   assert.deepEqual(m.tasks[0].spark, [[2, 1]]);
   assert.deepEqual(m.hod[13].speed, [55, 75, 95]);
   assert.equal(m.feed.length, 3);
   assert.equal(m.feed[0].s, 'overloaded'); // newest first
-  assert.equal(m.feed[0].ok, null);
-  assert.deepEqual(m.feed[2], { t: '2026-11-23T13:17:05Z', q: 'multiply-3', s: 'answered', ok: 1, ms: 2000, tok: 100 });
-  assert.equal(m.tests.acc, null); // one day is not enough for an interval
+  assert.deepEqual(m.feed[2], { t: '2026-11-23T13:17:05Z', q: 'multiply-3', e: 'medium', s: 'answered', ok: 1, ms: 2000, tok: 100 });
+  assert.equal(m.tests.hours.acc.length, 24);
+  assert.equal(m.tests.hours.acc[13], null); // one day is not enough for an interval
+  assert.equal(m.tests.weekend.acc, null);
+});
+
+test('effort levels get their own series, in order', () => {
+  const rows = [row('2026-11-23T13:00:00Z', { effort: 'high' }), row('2026-11-23T13:05:00Z', { effort: 'low', ok: false }), row('2026-11-23T13:10:00Z', { effort: 'high' })];
+  const entry = summarize(rows, config).models[0];
+  assert.deepEqual(entry.efforts, ['low', 'high']);
+  assert.deepEqual(Object.keys(entry.series), ['all', 'low', 'high']);
+  assert.equal(entry.series.all.total[F.answers], 3);
+  assert.equal(entry.series.high.total[F.answers], 2);
+  assert.equal(entry.series.low.total[F.right], 0);
 });
 
 test('models follow the order in the config', () => {
@@ -77,24 +82,35 @@ test('models follow the order in the config', () => {
   assert.deepEqual(summarize(rows, config).models.map((m) => m.id), ['claude-sonnet-5-5', 'claude-opus-5-5']);
 });
 
-test('the simulated world comes back out of the pipeline: flat accuracy, slower peaks', () => {
-  const { rows } = simulateRows(config, new Date('2026-11-29T20:40:00Z'));
-  const s = summarize(rows, config, { simulated: true });
-  assert.equal(s.simulated, true);
-  assert.equal(s.models.length, 2);
-  for (const m of s.models) {
-    assert.ok(m.tests.acc.days >= 15);
-    assert.ok(m.tests.acc.lo < 0.5 && m.tests.acc.hi > -3.5, 'accuracy interval sits near zero');
-    assert.ok(m.tests.speed.ratio > 0.8 && m.tests.speed.ratio < 0.92, `speed ratio ${m.tests.speed.ratio}`);
-    assert.ok(m.tests.speed.hi < 1, 'the speed drop is outside the noise');
-    assert.ok(m.tests.tok.lo < 1 && m.tests.tok.hi > 1, 'tokens per answer do not change at peak');
+test('the simulated world comes back out of the pipeline, around the clock', () => {
+  const now = new Date('2026-11-29T20:40:00Z');
+  assert.equal(simulatedBusy(new Date('2026-11-23T14:00:00Z')), true);
+  assert.equal(simulatedBusy(new Date('2026-11-28T14:00:00Z')), false); // a Saturday
+  const { rows } = simulateRows({ ...config, models: ['claude-fable-5-2', 'claude-sonnet-5-5'] }, now);
+  const s = summarize(rows, { ...config, models: ['claude-fable-5-2', 'claude-sonnet-5-5'] }, { simulated: true });
+  assert.deepEqual(s.models.map((m) => m.id), ['claude-fable-5-2', 'claude-sonnet-5-5']);
+  for (const entry of s.models) {
+    assert.deepEqual(entry.efforts, ['low', 'medium', 'high']);
+    const m = entry.series.all;
     assert.equal(m.how.reduce((a, c) => a + c[F.answers], 0), m.total[F.answers]);
     assert.equal(m.hourly.length, 192);
     assert.equal(m.tasks.length, 12);
     assert.equal(m.feed.length, 60);
-    assert.ok(m.feed[0].t > m.feed[59].t);
-    assert.equal(m.dist.speed.peak.length, 28);
-    assert.ok(Math.abs(m.dist.speed.quiet.reduce((a, b) => a + b, 0) - 1) < 0.01);
-    assert.ok(m.dist.speed.peakMedian < m.dist.speed.quietMedian);
+    // Every hour of the day is covered, weekends included.
+    assert.ok(m.how.every((c) => c[F.answers] > 0), 'all 168 hours of the week have answers');
+    assert.ok(m.tests.hours.speed.every((x) => x && x.n >= 20));
+    // Speed dips in the simulated busy hours and nowhere else; accuracy never moves.
+    const slow = m.tests.hours.speed.map((x, h) => (x.t <= -3.3 ? h : -1)).filter((h) => h >= 0);
+    assert.deepEqual(slow, [13, 14, 15, 16, 17, 18, 19, 20]);
+    assert.ok(m.tests.hours.acc.filter((x) => Math.abs(x.t) >= 3.3).length <= 1, 'accuracy shows no hour-of-day pattern');
+    assert.ok(m.tests.parts.speed[2].hi < 0, 'the 12:00 to 18:00 block is slower than the rest of its day');
+    assert.ok(m.tests.weekend.speed.lo > 0, 'weekends are faster');
+    assert.equal(m.dist.speed.parts.length, 4);
+    // More effort: more right answers and more tokens.
+    const acc = (c) => c[F.right] / c[F.answers];
+    const tok = (c) => c[F.tokSum] / c[F.tokN];
+    assert.ok(acc(entry.series.high.total) > acc(entry.series.low.total) + 0.1);
+    assert.ok(tok(entry.series.high.total) > tok(entry.series.low.total) * 2);
+    assert.equal(entry.series.low.total[F.answers] + entry.series.medium.total[F.answers] + entry.series.high.total[F.answers], m.total[F.answers]);
   }
 });

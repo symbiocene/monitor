@@ -39,3 +39,18 @@ export function dayInterval(values) {
   const half = tCrit(n - 1) * Math.sqrt(variance / n);
   return { n, mean: m, lo: m - half, hi: m + half };
 }
+
+// Difference between the means of two groups of per-day values, with a 95%
+// interval that does not assume the groups vary equally (Welch).
+export function welch(a, b) {
+  if (a.length < 3 || b.length < 3) return null;
+  const ma = mean(a);
+  const mb = mean(b);
+  const va = a.reduce((s, v) => s + (v - ma) ** 2, 0) / (a.length - 1);
+  const vb = b.reduce((s, v) => s + (v - mb) ** 2, 0) / (b.length - 1);
+  const se = Math.sqrt(va / a.length + vb / b.length);
+  if (!(se > 0)) return { diff: ma - mb, lo: ma - mb, hi: ma - mb, t: 0, se: 0 };
+  const df = (va / a.length + vb / b.length) ** 2 / ((va / a.length) ** 2 / (a.length - 1) + (vb / b.length) ** 2 / (b.length - 1));
+  const half = tCrit(Math.max(1, Math.floor(df))) * se;
+  return { diff: ma - mb, lo: ma - mb - half, hi: ma - mb + half, t: (ma - mb) / se, se };
+}

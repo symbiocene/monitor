@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSuite } from './tasks.mjs';
 import { grade } from './grade.mjs';
 import { callClaude, cliVersion, CLI } from './claude.mjs';
-import { askedThisHour, planSlot } from './plan.mjs';
+import { askedThisHour, effortsOf, jobsForHour, planSlot } from './plan.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -95,12 +95,15 @@ async function main() {
     }
   }
 
-  console.log(`Run ${run}: ${opts.all ? 'whole set' : 'rolling slot'}, ${models.length} model(s), set ${suite.version}, ${version}`);
+  console.log(`Run ${run}: ${opts.all ? 'whole hour' : 'rolling slot'}, ${models.length} model(s), set ${suite.version}, ${version}`);
+
+  const efforts = effortsOf(config);
+  const jobs = jobsForHour({ tasks, efforts, mode: config.schedule?.effortMode ?? 'rotate', hourIndex: Math.floor(startedAt.getTime() / 3600000) });
 
   for (const model of models) {
     const queue = opts.all
-      ? shuffle(tasks)
-      : planSlot({ tasks, asked: askedThisHour(logged, model, startedAt), now: startedAt, slotMinutes: config.schedule?.slotMinutes ?? 5, maxPerRun: config.schedule?.maxPerRun ?? Infinity });
+      ? jobs
+      : planSlot({ jobs, asked: askedThisHour(logged, model, startedAt), now: startedAt, slotMinutes: config.schedule?.slotMinutes ?? 5, maxPerRun: config.schedule?.maxPerRun ?? Infinity });
     if (!queue.length) {
       console.log(`  ${model}: nothing due in this slot.`);
       continue;
@@ -108,12 +111,12 @@ async function main() {
     let limitStreak = 0;
     let right = 0;
     let answered = 0;
-    for (const task of queue) {
+    for (const { task, effort } of queue) {
       const ts = new Date().toISOString();
       const call = await callClaude({
         prompt: task.prompt,
         model,
-        effort: config.effort,
+        effort,
         systemPrompt: config.systemPrompt,
         flags: config.cliFlags ?? [],
         timeoutMs,
@@ -124,7 +127,7 @@ async function main() {
         run,
         runner,
         cli: version,
-        effort: config.effort ?? null,
+        effort: effort ?? null,
         suite: suite.version,
         model,
         resolved: call.resolved,
@@ -154,11 +157,15 @@ async function main() {
       }
       await appendFile(file, JSON.stringify(row) + '\n');
       const mark = call.status !== 'answered' ? call.status.toUpperCase() : row.ok ? 'right' : 'wrong';
-      console.log(`  ${model}  ${task.id.padEnd(12)} ${mark.padEnd(10)} ${String(call.wall_ms).padStart(6)} ms${call.detail ? `  ${call.detail}` : ''}`);
+      console.log(`  ${model}  ${task.id.padEnd(12)} ${String(effort ?? '').padEnd(7)} ${mark.padEnd(10)} ${String(call.wall_ms).padStart(6)} ms${call.detail ? `  ${call.detail}` : ''}`);
 
       if (call.status === 'auth') {
         console.error('\nClaude Code could not sign in. Create a fresh token with "claude setup-token" and update the CLAUDE_CODE_OAUTH_TOKEN secret.');
         return 2;
+      }
+      if (call.status === 'nomodel') {
+        console.log(`  ${model}: this Claude plan cannot use this model. Remove it from sundial.config.json or change plan.`);
+        break;
       }
       if (limitStreak >= 2) {
         console.log(`  ${model}: the plan's usage limit is reached, skipping the rest of this run.`);

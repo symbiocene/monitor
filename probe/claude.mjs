@@ -50,11 +50,13 @@ export function parseResult(stdout) {
   return data && typeof data === 'object' ? data : null;
 }
 
-// Sort a failure into: the owner must act (auth), the plan's allowance ran
-// out (limit), the service failed (overloaded), or something else (error).
+// Sort a failure into: the owner must act (auth), the plan cannot use the
+// model (nomodel), the plan's allowance ran out (limit), the service failed
+// (overloaded), or something else (error).
 export function classifyFailure(text) {
   const t = String(text ?? '').toLowerCase();
   if (/invalid api key|authentication_error|unauthorized|\b401\b|oauth token|not logged in|\/login|please log in/.test(t)) return 'auth';
+  if (/model[^.]{0,60}(not found|not available|unavailable|not supported|no access|does not exist)|not_found_error|does not have access to|invalid model/.test(t)) return 'nomodel';
   if (/usage limit|hit your limit|limit reached|rate.?limit|\b429\b|quota|out of (extra )?usage/.test(t)) return 'limit';
   if (/overloaded|\b529\b|\b50[0234]\b|service unavailable|internal server error|bad gateway|connection (error|reset)|econnreset|fetch failed|socket hang up/.test(t)) return 'overloaded';
   return 'error';

@@ -3,23 +3,33 @@
 // has run. Nothing here is a measurement. The output is flagged
 // "simulated": true and the site shows a banner for as long as it is.
 //
-// The made-up world: accuracy does not depend on the hour, speed drops in
-// peak hours, and there is one bad afternoon so the timeline has an event.
+// The made-up world: accuracy does not depend on the hour, speed drops on
+// weekday afternoons (UTC), more effort buys accuracy and costs tokens, and
+// there is one bad afternoon so the timeline has an event.
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
 import { buildSuite, rng } from '../probe/tasks.mjs';
-import { isPeak, summarize } from './aggregate.mjs';
+import { effortsOf, jobsForHour } from '../probe/plan.mjs';
+import { summarize } from './aggregate.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DAYS = 28;
 
-const MODELS = [
-  { id: 'claude-sonnet-5-5', speed: 71, skill: 0.0 },
-  { id: 'claude-opus-5-5', speed: 52, skill: 0.11 },
-];
+const MODELS = {
+  'claude-fable-5-2': { speed: 58, skill: 0.2 },
+  'claude-opus-5-5': { speed: 52, skill: 0.11 },
+  'claude-sonnet-5-5': { speed: 71, skill: 0.0 },
+};
+const EFFORTS = { low: { skill: -0.1, tokens: 0.55 }, medium: { skill: 0, tokens: 1 }, high: { skill: 0.07, tokens: 1.7 }, xhigh: { skill: 0.1, tokens: 2.4 }, max: { skill: 0.12, tokens: 3.2 } };
+
+// The simulated slow spell: Monday to Friday, 13:00 to 21:00 UTC.
+export function simulatedBusy(date) {
+  const day = date.getUTCDay();
+  const hour = date.getUTCHours();
+  return day >= 1 && day <= 5 && hour >= 13 && hour < 21;
+}
 
 function gauss(r) {
   return Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
@@ -27,6 +37,9 @@ function gauss(r) {
 
 export function simulateRows(config, now = new Date()) {
   const suite = buildSuite(config);
+  const efforts = effortsOf(config);
+  const mode = config.schedule?.effortMode ?? 'rotate';
+  const models = (config.models?.length ? config.models : Object.keys(MODELS)).map((id) => ({ id, ...(MODELS[id] ?? { speed: 60, skill: 0.05 }) }));
   const r = rng('sundial-simulation');
   const end = new Date(now.getTime());
   const start = new Date(end.getTime() - DAYS * 24 * 3600 * 1000);
@@ -36,29 +49,29 @@ export function simulateRows(config, now = new Date()) {
   const badTo = badFrom + 5 * 3600 * 1000;
 
   const base = new Map();
-  for (const t of suite.tasks) base.set(t.id, (t.rung <= 3 ? 0.74 : 0.41) + (r() - 0.5) * 0.16);
+  for (const t of suite.tasks) base.set(t.id, (t.rung <= 3 ? 0.7 : 0.38) + (r() - 0.5) * 0.16);
 
   const rows = [];
   const firstHour = Math.floor(start.getTime() / 3600000) * 3600000;
   for (let t = firstHour; t <= end.getTime(); t += 3600 * 1000) {
-    const hourIndex = Math.floor(t / 3600000);
-    for (const m of MODELS) {
-      // One question per five-minute slot, in an order that rotates each hour.
-      suite.tasks.forEach((_, slot) => {
-        const task = suite.tasks[(slot + hourIndex) % suite.tasks.length];
-        const when = t + slot * 5 * 60000 + 20000 + Math.floor(r() * 100000);
+    const jobs = jobsForHour({ tasks: suite.tasks, efforts, mode, hourIndex: Math.floor(t / 3600000) });
+    const gap = 3600000 / jobs.length;
+    for (const m of models) {
+      jobs.forEach(({ task, effort }, slot) => {
+        const when = t + slot * gap + 20000 + Math.floor(r() * Math.min(100000, gap * 0.4));
         if (when > now.getTime()) return;
         const at = new Date(when);
-        const peak = isPeak(at, config.peak);
+        const busy = simulatedBusy(at);
         const bad = when >= badFrom && when < badTo;
-        const row = { v: 1, ts: at.toISOString(), run: `${at.toISOString().replace(/[-:]/g, '').slice(0, 15)}-sim`, runner: 'simulation', suite: suite.version, model: m.id, resolved: m.id, task: task.id, family: task.family, rung: task.rung };
+        const e = EFFORTS[effort] ?? EFFORTS.medium;
+        const row = { v: 1, ts: at.toISOString(), run: `${at.toISOString().replace(/[-:]/g, '').slice(0, 15)}-sim`, runner: 'simulation', effort: effort ?? null, suite: suite.version, model: m.id, resolved: m.id, task: task.id, family: task.family, rung: task.rung };
         if (r() < (bad ? 0.22 : 0.004)) {
           rows.push({ ...row, status: 'overloaded', ok: null, detail: 'simulated' });
           return;
         }
-        const p = Math.min(0.97, Math.max(0.03, base.get(task.id) + m.skill - (bad ? 0.17 : 0)));
-        const outTok = Math.round((task.rung <= 3 ? 900 : 2300) * Math.exp(gauss(r) * 0.25));
-        const speed = m.speed * (peak ? 0.86 : 1) * (bad ? 0.7 : 1) * Math.exp(gauss(r) * 0.16);
+        const p = Math.min(0.97, Math.max(0.03, base.get(task.id) + m.skill + e.skill - (bad ? 0.17 : 0)));
+        const outTok = Math.round((task.rung <= 3 ? 900 : 2300) * e.tokens * Math.exp(gauss(r) * 0.25));
+        const speed = m.speed * (busy ? 0.86 : 1) * (bad ? 0.7 : 1) * Math.exp(gauss(r) * 0.16);
         const apiMs = Math.round((outTok / speed) * 1000 + 600 + r() * 500);
         rows.push({ ...row, status: 'answered', ok: r() < p, wall_ms: apiMs + 900, api_ms: apiMs, out_tok: outTok, in_tok: 420 });
       });
