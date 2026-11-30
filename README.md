@@ -31,14 +31,14 @@ Check Anthropic's terms for your plan before running this on a schedule.
 
 ## Go live on monitor.symbai.studio
 
-The code lives in `starrybodies/monitor`. The repository starts private, and while it is private the scheduled job skips itself, because scheduled runs are free only on a public repository.
+The code lives in `symbiocene/monitor`. The repository starts private, and while it is private the scheduled job skips itself, because scheduled runs are free only on a public repository.
 
 1. Make the repository public: Settings, General, Danger Zone, Change repository visibility.
 2. On your own computer, run `claude setup-token` and copy the token it prints. It lasts one year.
 3. In the repository, open Settings, Secrets and variables, Actions, and add a repository secret named `CLAUDE_CODE_OAUTH_TOKEN` with that token.
 4. Open Settings, Pages. Set the source to **GitHub Actions**. Under Custom domain enter `monitor.symbai.studio` and save.
-5. Where the DNS for `symbai.studio` is managed (Porkbun), add a record: type `CNAME`, host `monitor`, answer `starrybodies.github.io`. Add it only after step 4, so nobody else can claim the name in the gap. If the zone is proxied through Cloudflare, leave this record unproxied so GitHub can issue the certificate.
-6. Open the Actions tab, pick **Reading**, and run it once by hand. From then on it runs every five minutes.
+5. Where the DNS for `symbai.studio` is managed (Porkbun), add a record: type `CNAME`, host `monitor`, answer `symbiocene.github.io`. Add it only after step 4, so nobody else can claim the name in the gap. If the zone is proxied through Cloudflare, leave this record unproxied so GitHub can issue the certificate.
+6. Open the Actions tab, pick **Reading**, and run it once by hand. From then on it runs every five minutes. If the scheduled runs do not start by themselves, add a repository variable `MONITOR_FORCE` with the value `true` under Settings, Secrets and variables, Actions, Variables.
 7. When GitHub shows the certificate is ready, tick Enforce HTTPS under Settings, Pages.
 
 Until the token is added the job still publishes the site, showing simulated sample data under a banner that says so. The first real answer replaces it.

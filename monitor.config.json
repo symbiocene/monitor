@@ -1,7 +1,7 @@
 {
   "name": "Monitor",
   "siteUrl": "https://monitor.symbai.studio",
-  "repoUrl": "https://github.com/starrybodies/monitor",
+  "repoUrl": "https://github.com/symbiocene/monitor",
 
   "models": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"],
   "efforts": ["low", "medium", "high", "xhigh", "max"],

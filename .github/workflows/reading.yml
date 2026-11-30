@@ -28,9 +28,10 @@ concurrency:
 jobs:
   reading:
     # Scheduled runs are free only on a public repository. While this one is
-    # private the job is skipped, so it uses no minutes. To run it anyway, add
+    # private the job is skipped, so it uses no minutes. If scheduled runs do
+    # not start once the repository is public, or to run it while private, add
     # a repository variable MONITOR_FORCE with the value true.
-    if: ${{ github.event.repository.private == false || vars.MONITOR_FORCE == 'true' }}
+    if: ${{ github.repository_visibility == 'public' || github.event.repository.private == false || vars.MONITOR_FORCE == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
