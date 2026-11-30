@@ -1,22 +1,29 @@
 {
-  "name": "Sundial",
+  "name": "Monitor",
+  "siteUrl": "https://monitor.symbai.studio",
   "repoUrl": "",
 
-  "models": ["claude-fable-5-2", "claude-sonnet-5-5"],
-  "efforts": ["low", "medium", "high"],
+  "models": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"],
+  "efforts": ["low", "medium", "high", "xhigh", "max"],
   "runner": "github-actions",
-  "timeoutSeconds": 300,
+  "timeoutSeconds": 600,
 
   "schedule": {
     "slotMinutes": 5,
     "effortMode": "rotate"
   },
 
+  "signup": {
+    "endpoint": "",
+    "consent": "We keep your email and time zone to send you an update when the best hours change. Unsubscribe any time.",
+    "privacyUrl": ""
+  },
+
   "cliFlags": ["--safe-mode", "--no-session-persistence", "--disable-slash-commands"],
   "systemPrompt": "You are answering one self-contained reasoning question. Work it out yourself. Do not ask questions back.",
 
   "suite": {
-    "seed": "sundial-2026-11",
+    "seed": "monitor-2026-11",
     "families": ["multiply", "trace", "register", "shuffle", "path", "count"],
     "rungs": [3, 5],
     "rungsByFamily": {},

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Find the rungs that sit near a 50% pass rate for the first model in the
-// config, and save them to sundial.config.json. A question the model always
+// config, and save them to monitor.config.json. A question the model always
 // gets right, or always gets wrong, cannot show a change.
 //
 // This asks 6 families × 6 rungs × 3 questions = 108 questions, once.
@@ -31,7 +31,7 @@ export function chooseRungs(rates) {
 
 async function main() {
   const checkOnly = process.argv.includes('--check');
-  const path = join(ROOT, 'sundial.config.json');
+  const path = join(ROOT, 'monitor.config.json');
   const config = JSON.parse(await readFile(path, 'utf8'));
   const model = config.models[0];
   const levels = effortsOf(config);
@@ -49,7 +49,7 @@ async function main() {
       let answered = 0;
       for (let k = 0; k < PER_RUNG; k++) {
         // Instances 100+ are never part of the hourly question set.
-        const task = makeTask(config.suite?.seed ?? 'sundial', family, rung, 100 + k);
+        const task = makeTask(config.suite?.seed ?? 'monitor', family, rung, 100 + k);
         const call = await callClaude({ prompt: task.prompt, model, effort, systemPrompt: config.systemPrompt, flags: config.cliFlags ?? [], timeoutMs: (config.timeoutSeconds ?? 300) * 1000 });
         if (call.status === 'auth' || call.status === 'limit') throw new Error(`Stopped: ${call.detail}`);
         if (call.status !== 'answered') continue;
@@ -66,7 +66,7 @@ async function main() {
   if (checkOnly) return;
   config.suite = { ...config.suite, rungsByFamily: chosen };
   await writeFile(path, JSON.stringify(config, null, 2) + '\n');
-  console.log('Saved to sundial.config.json. The question set has a new version from the next reading on.');
+  console.log('Saved to monitor.config.json. The question set has a new version from the next reading on.');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

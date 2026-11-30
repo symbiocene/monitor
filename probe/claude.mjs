@@ -4,7 +4,7 @@
 
 import { spawn } from 'node:child_process';
 
-export const CLI = process.env.SUNDIAL_CLI || 'claude';
+export const CLI = process.env.MONITOR_CLI || 'claude';
 
 export function buildArgs({ prompt, model, effort, systemPrompt, flags = [] }) {
   // The prompt goes first. --tools takes a list, so a bare word placed after
@@ -21,7 +21,7 @@ export function childEnv(env = process.env) {
   const out = { ...env, DISABLE_AUTOUPDATER: '1' };
   // An API key outranks the plan token and would bill per token. Drop it
   // unless the owner asked for API billing on purpose.
-  if (out.CLAUDE_CODE_OAUTH_TOKEN && out.SUNDIAL_USE_API_KEY !== '1') {
+  if (out.CLAUDE_CODE_OAUTH_TOKEN && out.MONITOR_USE_API_KEY !== '1') {
     delete out.ANTHROPIC_API_KEY;
     delete out.ANTHROPIC_AUTH_TOKEN;
   }

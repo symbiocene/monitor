@@ -1,5 +1,5 @@
 {
-  "name": "sundial",
+  "name": "monitor",
   "version": "0.1.0",
   "description": "An independent hourly reading of Claude: does answer quality or speed change with the time of day?",
   "private": true,

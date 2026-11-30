@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const HOSTS = (process.env.SUNDIAL_STATUS_HOSTS || 'https://status.claude.com,https://status.anthropic.com').split(',');
+const HOSTS = (process.env.MONITOR_STATUS_HOSTS || 'https://status.claude.com,https://status.anthropic.com').split(',');
 const KEEP_DAYS = 120;
 
 async function getJson(url) {

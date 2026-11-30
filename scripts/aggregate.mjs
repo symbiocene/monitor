@@ -29,7 +29,7 @@ const SHARES = new Set(['acc', 'err']);
 export const DAY_PARTS = [0, 6, 12, 18]; // four six-hour blocks of the UTC day
 
 const HOURLY_KEPT = 192; // eight days of hourly points
-const FEED_KEPT = 60;
+const FEED_KEPT = 120;
 const SPARK_DAYS = 14;
 const DIST_BINS = 28;
 
@@ -213,7 +213,7 @@ function addRow(sr, row, date, got) {
   if (row.suite && (!sr.suites.has(row.suite) || row.ts < sr.suites.get(row.suite))) sr.suites.set(row.suite, row.ts);
 }
 
-function finish(sr) {
+function finish(sr, withFeed = true) {
   const dayKeys = [...sr.dayHours.keys()].sort();
   const dayTotals = new Map(dayKeys.map((d) => [d, sr.dayHours.get(d).reduce(plus, newCell())]));
 
@@ -286,10 +286,21 @@ function finish(sr) {
       parts: Object.fromEntries(METRIC_KEYS.map((k) => [k, partGaps[k].map((g) => acrossDays(k, g))])),
       weekend,
     },
-    feed: sr.feed.sort((a, b) => (a.t < b.t ? 1 : -1)).slice(0, FEED_KEPT),
+    feed: withFeed ? sr.feed.sort((a, b) => (a.t < b.t ? 1 : -1)).slice(0, FEED_KEPT) : undefined,
     suites: [...sr.suites.entries()].map(([version, first]) => ({ version, first })).sort((a, b) => (a.first < b.first ? -1 : 1)),
   };
 }
+
+// The email sign-up the site shows. Only a secure address is passed on.
+export function signupOf(config) {
+  const su = config.signup ?? {};
+  const https = (v) => (typeof v === 'string' && /^https:\/\//.test(v) ? v : '');
+  return { endpoint: https(su.endpoint), consent: String(su.consent ?? '').slice(0, 300), privacyUrl: https(su.privacyUrl) };
+}
+
+// A tiny file the site checks once a minute, so it only downloads the full
+// summary when something changed.
+export const latestOf = (summary) => ({ generatedAt: summary.generatedAt, simulated: summary.simulated });
 
 export function summarize(rows, config, extra = {}) {
   const suite = buildSuite(config);
@@ -322,7 +333,7 @@ export function summarize(rows, config, extra = {}) {
   for (const m of models.values()) {
     const efforts = [...m.series.keys()].filter((k) => k !== 'all').sort((a, b) => rankEffort(a) - rankEffort(b));
     const series = { all: finish(m.series.get('all')) };
-    if (efforts.length > 1) for (const e of efforts) series[e] = finish(m.series.get(e));
+    if (efforts.length > 1) for (const e of efforts) series[e] = finish(m.series.get(e), false);
     out.push({ id: m.id, label: modelLabel(m.id), requested: [...m.requested], efforts, series });
   }
 
@@ -336,10 +347,12 @@ export function summarize(rows, config, extra = {}) {
 
   return {
     schema: 3,
-    name: config.name ?? 'Sundial',
+    name: config.name ?? 'Monitor',
     repoUrl: config.repoUrl ?? '',
+    siteUrl: config.siteUrl ?? '',
     simulated: Boolean(extra.simulated),
     generatedAt: extra.generatedAt ?? new Date().toISOString(),
+    signup: signupOf(config),
     cellFields: CELL_FIELDS,
     dayParts: DAY_PARTS,
     suite: {
@@ -377,7 +390,7 @@ export async function readRows(dir) {
 }
 
 async function main() {
-  const config = JSON.parse(await readFile(join(ROOT, 'sundial.config.json'), 'utf8'));
+  const config = JSON.parse(await readFile(join(ROOT, 'monitor.config.json'), 'utf8'));
   const rows = await readRows(join(ROOT, 'data', 'runs'));
   const target = join(ROOT, 'site', 'data', 'summary.json');
   if (!rows.length) {
@@ -396,6 +409,7 @@ async function main() {
   const summary = summarize(rows, config, { status, incidents });
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, JSON.stringify(summary));
+  await writeFile(join(dirname(target), 'latest.json'), JSON.stringify(latestOf(summary)));
   const total = summary.models.reduce((a, m) => a + m.series.all.total[0], 0);
   console.log(`Wrote ${target}: ${summary.models.length} model(s), ${total} graded answers.`);
 }

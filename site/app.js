@@ -1,4 +1,4 @@
-/* Sundial console: reads data/summary.json, draws every panel, and keeps the
+/* Monitor console: reads data/summary.json, draws every panel, and keeps the
    page live. No libraries. Text from the data always goes in as textContent. */
 (() => {
   'use strict';
@@ -144,7 +144,9 @@
   // A model entry holds one series for all effort levels and one per level.
   const entry = () => state.data.models[state.model];
   const model = () => entry().series[state.effort] || entry().series.all;
-  const EFFORT_SHORT = { low: 'LOW', medium: 'MED', high: 'HIGH', xhigh: 'XHI', max: 'MAX' };
+  const EFFORT_SHORT = { low: 'LOW', medium: 'MED', high: 'HIGH', xhigh: 'XHIGH', max: 'MAX' };
+  const EFFORT_LABEL = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' };
+  const effortLabel = (k) => EFFORT_LABEL[k] || (k ? k[0].toUpperCase() + k.slice(1) : 'Default');
   const effortName = () => (state.effort === 'all' || !entry().series[state.effort] ? 'all effort levels' : `${state.effort} effort`);
 
   // An hour counts as different only if it stands out after scanning all 24.
@@ -161,7 +163,12 @@
     return out;
   }
   const shift = () => (state.clock === 'local' ? OFFSET : 0);
-  const clockName = () => (shift() === 0 ? 'UTC' : `UTC${OFFSET > 0 ? '+' : '−'}${Math.abs(OFFSET)}`);
+  const OFFSET_MIN = -new Date().getTimezoneOffset();
+  const clockName = () => {
+    if (shift() === 0) return 'UTC';
+    if (OFFSET_MIN % 60 !== 0) return 'local time, nearest hour';
+    return `UTC${OFFSET > 0 ? '+' : '\u2212'}${Math.abs(OFFSET)}`;
+  };
   const zone = () => (state.clock === 'local' ? undefined : 'UTC');
   const dateFmt = (opts) => new Intl.DateTimeFormat('en-GB', { ...opts, timeZone: zone() });
 
@@ -246,7 +253,7 @@
     $('#ctl-effort-wrap').hidden = e.efforts.length < 2;
     segmented(
       $('#ctl-effort'),
-      [{ value: 'all', label: 'All', title: 'Every effort level together' }, ...e.efforts.map((x) => ({ value: x, label: x[0].toUpperCase() + x.slice(1), title: `Only answers given at ${x} effort` }))],
+      [{ value: 'all', label: 'All', title: 'Every effort level together' }, ...e.efforts.map((x) => ({ value: x, label: effortLabel(x), title: `Only answers given at ${x} effort` }))],
       e.series[state.effort] ? state.effort : 'all',
       (v) => pick({ effort: v }),
     );
@@ -279,7 +286,7 @@
     state.hoverSeries = false;
     state.feedSeen = null;
     try {
-      localStorage.setItem('sundial3', JSON.stringify({ metric: state.metric, range: state.range, clock: state.clock, effort: state.effort, model: entry().id }));
+      localStorage.setItem('monitor1', JSON.stringify({ metric: state.metric, range: state.range, clock: state.clock, effort: state.effort, model: entry().id }));
     } catch {
       /* storage is optional */
     }
@@ -361,6 +368,266 @@
         ),
       );
     }
+  }
+
+  // ---- best hours for you: recommendations behind an email sign-up ------
+
+  const TZ_LOCAL = (() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+      return 'UTC';
+    }
+  })();
+  state.tz = TZ_LOCAL;
+  state.unlocked = false;
+
+  // Minutes a time zone is ahead of UTC right now.
+  function tzOffsetMin(tz) {
+    try {
+      const at = new Date();
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(at);
+      const get = (type) => Number(parts.find((p) => p.type === type).value);
+      return Math.round((Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second')) - at.getTime()) / 60000);
+    } catch {
+      return 0;
+    }
+  }
+  function tzShort(tz) {
+    try {
+      return new Intl.DateTimeFormat('en-GB', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName').value;
+    } catch {
+      return tz;
+    }
+  }
+  const tzPlace = (tz) => tz.split('/').pop().replace(/_/g, ' ');
+  const pad2 = (n) => String(n).padStart(2, '0');
+  // The local clock time at which a UTC hour starts.
+  function clockAt(utcHour, off) {
+    const m = (((utcHour * 60 + off) % 1440) + 1440) % 1440;
+    return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+  }
+  const stretch = (from, len, off) => `${clockAt(from, off)} to ${clockAt(from + len, off)}`;
+
+  // Every run of hours that stand out on the same side, longest first.
+  function runsOf(list) {
+    const sign = list.map((x) => (sureTest(x) ? Math.sign(x.d) : 0));
+    const out = [];
+    for (let from = 0; from < 24; from++) {
+      if (!sign[from] || sign[(from + 23) % 24] === sign[from]) continue;
+      let len = 1;
+      while (len < 24 && sign[(from + len) % 24] === sign[from]) len++;
+      let total = 0;
+      for (let k = 0; k < len; k++) total += list[(from + k) % 24].d;
+      out.push({ from, len, sign: sign[from], d: total / len });
+    }
+    return out.sort((a, b) => b.len - a.len);
+  }
+
+  // Plain-language advice, built only from differences that clear the noise.
+  function recommend() {
+    const e = entry();
+    const m = model();
+    const off = tzOffsetMin(state.tz);
+    const zone = tzShort(state.tz);
+    const hours = m.tests.hours;
+    if (!hours.acc.some(Boolean)) {
+      return { off, zone, headline: 'Not enough readings yet', cards: [{ title: 'Still collecting', text: `${int.format(m.total[A])} answers so far. Advice by hour needs three full days of readings.` }] };
+    }
+    const cards = [];
+    let headline = `No hour beats another in ${tzPlace(state.tz)}`;
+
+    const speedRuns = runsOf(hours.speed);
+    const slow = speedRuns.find((r) => r.sign < 0);
+    const fast = speedRuns.find((r) => r.sign > 0);
+    let speed;
+    if (slow) {
+      speed = `Replies are about ${Math.abs(slow.d).toFixed(0)}% slower from ${stretch(slow.from, slow.len, off)} ${zone}.`;
+      speed += fast ? ` The quickest stretch is ${stretch(fast.from, fast.len, off)}.` : ' Every other hour runs at full speed.';
+      headline = `Fastest in ${tzPlace(state.tz)}: ${stretch(slow.from + slow.len, 24 - slow.len, off)}`;
+    } else if (fast) {
+      speed = `Replies are about ${fast.d.toFixed(0)}% quicker from ${stretch(fast.from, fast.len, off)} ${zone}.`;
+      headline = `Fastest in ${tzPlace(state.tz)}: ${stretch(fast.from, fast.len, off)}`;
+    } else speed = 'No hour of the day is measurably faster or slower.';
+    const we = m.tests.weekend.speed;
+    if (sureTest(we, T_WEEKEND)) speed += ` Weekends run ${Math.abs(we.d).toFixed(0)}% ${we.d > 0 ? 'faster' : 'slower'} than weekdays.`;
+    cards.push({ title: 'Speed', text: speed });
+
+    const accRuns = runsOf(hours.acc);
+    const worse = accRuns.find((r) => r.sign < 0);
+    const better = accRuns.find((r) => r.sign > 0);
+    const halves = hours.acc.filter(Boolean).map((x) => (x.hi - x.lo) / 2).sort((a, b) => a - b);
+    const typical = halves[Math.floor(halves.length / 2)];
+    let quality;
+    if (worse) {
+      quality = `Answers are ${Math.abs(worse.d).toFixed(1)} points less accurate from ${stretch(worse.from, worse.len, off)} ${zone}. Keep hard problems for other hours.`;
+      headline = `Best answers in ${tzPlace(state.tz)}: ${stretch(worse.from + worse.len, 24 - worse.len, off)}`;
+    } else if (better) {
+      quality = `Answers are ${better.d.toFixed(1)} points more accurate from ${stretch(better.from, better.len, off)} ${zone}.`;
+      headline = `Best answers in ${tzPlace(state.tz)}: ${stretch(better.from, better.len, off)}`;
+    } else quality = `No hour gives better answers. Over ${m.days.length} days, every hour stayed within about ${typical.toFixed(0)} points of the rest of its day.`;
+    cards.unshift({ title: 'Answer quality', text: quality });
+
+    const flaky = runsOf(hours.err).find((r) => r.sign > 0);
+    const errAll = METRICS.err.stat(m.total);
+    cards.push({
+      title: 'Reliability',
+      text: flaky ? `Calls fail more often from ${stretch(flaky.from, flaky.len, off)} ${zone}: ${flaky.d.toFixed(1)} points above the rest of the day.` : `No hour is less reliable. ${errAll ? (errAll.v * 100).toFixed(1) : '0.0'}% of calls fail, spread evenly through the day.`,
+    });
+
+    const levels = e.efforts.filter((k) => e.series[k] && e.series[k].total[A] >= 30);
+    if (levels.length > 1) {
+      const lo = e.series[levels[0]].total;
+      const hi = e.series[levels[levels.length - 1]].total;
+      const p1 = lo[R] / lo[A];
+      const p2 = hi[R] / hi[A];
+      const diff = (p2 - p1) * 100;
+      const half = 1.96 * Math.sqrt((p1 * (1 - p1)) / lo[A] + (p2 * (1 - p2)) / hi[A]) * 100;
+      const cost = lo[TN] && hi[TN] ? hi[TS] / hi[TN] / (lo[TS] / lo[TN]) : null;
+      cards.push({
+        title: 'Effort level',
+        text:
+          Math.abs(diff) > half
+            ? `Effort matters more than the clock. ${effortLabel(levels[levels.length - 1])} effort scored ${Math.abs(diff).toFixed(0)} points ${diff > 0 ? 'higher' : 'lower'} than ${levels[0]}${cost ? `, for ${cost.toFixed(1)} times the tokens` : ''}.`
+            : `So far ${levels[0]} and ${levels[levels.length - 1]} effort score about the same on these questions.`,
+      });
+    }
+    return { off, zone, headline, cards };
+  }
+
+  const gateMode = () => (state.data.simulated ? 'sample' : state.data.signup && state.data.signup.endpoint ? 'live' : 'open');
+
+  function fillZones() {
+    const select = $('#tz');
+    if (select.options.length) return;
+    let zones = [];
+    try {
+      zones = Intl.supportedValuesOf('timeZone');
+    } catch {
+      zones = ['UTC', 'America/Los_Angeles', 'America/Denver', 'America/Chicago', 'America/New_York', 'America/Sao_Paulo', 'Europe/London', 'Europe/Berlin', 'Europe/Athens', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Asia/Shanghai', 'Asia/Tokyo', 'Australia/Sydney', 'Pacific/Auckland'];
+    }
+    if (!zones.includes(TZ_LOCAL)) zones = [TZ_LOCAL, ...zones];
+    if (!zones.includes('UTC')) zones = ['UTC', ...zones];
+    for (const z of zones) {
+      const off = tzOffsetMin(z);
+      const sign = off < 0 ? '−' : '+';
+      const o = h('option', { value: z }, `${z.replace(/_/g, ' ')} (UTC${sign}${pad2(Math.floor(Math.abs(off) / 60))}:${pad2(Math.abs(off) % 60)})`);
+      if (z === state.tz) o.selected = true;
+      select.append(o);
+    }
+    select.addEventListener('change', () => {
+      state.tz = select.value;
+      renderReco();
+    });
+  }
+
+  function renderReco() {
+    const d = state.data;
+    fillZones();
+    const mode = gateMode();
+    const open = mode === 'open' || state.unlocked;
+    const rec = recommend();
+    $('#gate').hidden = open;
+    $('#reco-body').hidden = !open;
+    $('#reco-line').textContent = open ? rec.headline : `When is Claude at its best in ${tzPlace(state.tz)}?`;
+    $('#gate-pitch').textContent = `${model().days.length} days of readings, turned into the best and worst hours for speed, answer quality and reliability in your time zone, for ${entry().label} at ${effortName()}.`;
+    const note = $('#gate-note');
+    note.textContent = (d.signup && d.signup.consent) || 'We keep your email and time zone to send you an update when the best hours change. Unsubscribe any time.';
+    if (d.signup && d.signup.privacyUrl) note.append(' ', h('a', { href: d.signup.privacyUrl, rel: 'noopener' }, 'Privacy'));
+    if (mode === 'sample') note.append(' In this preview nothing is sent or stored.');
+    if (!open) return;
+
+    const cards = $('#reco-cards');
+    cards.textContent = '';
+    for (const c of rec.cards) cards.append(h('div', { class: 'reco-card' }, h('h3', {}, c.title), h('p', {}, c.text)));
+
+    // The day in the chosen time zone, hour by hour: speed against the rest of the day.
+    const strip = $('#strip');
+    strip.textContent = '';
+    const tests = model().tests.hours.speed;
+    const accTests = model().tests.hours.acc;
+    const order = Array.from({ length: 24 }, (_, hr) => hr).sort((a, b) => ((((a * 60 + rec.off) % 1440) + 1440) % 1440) - ((((b * 60 + rec.off) % 1440) + 1440) % 1440));
+    const nowUtc = new Date().getUTCHours();
+    order.forEach((hr, i) => {
+      const x = tests[hr];
+      const cell = h('div', { class: `strip-cell${hr === nowUtc ? ' now' : ''}`, tabindex: '0' });
+      cell.style.backgroundColor = colour(soft(x) / METRICS.speed.domain);
+      const tell = () => {
+        const nodes = [tipHead(`${stretch(hr, 1, rec.off)} ${rec.zone}`)];
+        if (x) nodes.push(tipRow('Speed vs rest of day', `${signed(x.d)}%`, true));
+        if (accTests[hr]) nodes.push(tipRow('Accuracy vs rest of day', `${signed(accTests[hr].d)} pts`));
+        nodes.push(tipFoot(x && sureTest(x) ? 'Speed here stands out beyond noise.' : 'Within noise: treat as average.'));
+        const box = cell.getBoundingClientRect();
+        showTip(nodes, box.left + box.width / 2, box.bottom);
+      };
+      cell.addEventListener('pointerenter', tell);
+      cell.addEventListener('focus', tell);
+      cell.addEventListener('pointerleave', hideTip);
+      cell.addEventListener('blur', hideTip);
+      strip.append(cell);
+      if (i % 3 === 0) cell.append(h('span', { class: 'strip-time' }, clockAt(hr, rec.off)));
+    });
+    strip.setAttribute('aria-label', `Speed for each hour of the day in ${rec.zone}, against the rest of the day. ${rec.cards.find((c) => c.title === 'Speed').text}`);
+    const key = $('#strip-key');
+    key.textContent = '';
+    key.append(
+      h('span', { class: 'key-item' }, `Your day in ${rec.zone}: slower`, h('span', { class: 'key-ramp', role: 'img', 'aria-label': 'Colour scale' }), 'faster than the rest of the day'),
+      h('span', { class: 'key-item' }, h('span', { class: 'sw sw-now' }), 'this hour'),
+      h('span', { class: 'key-item' }, 'Times use the zone’s current UTC offset'),
+    );
+  }
+
+  function wireGate() {
+    try {
+      if (localStorage.getItem('monitor-unlocked') === '1') state.unlocked = true;
+    } catch {
+      /* storage is optional */
+    }
+    const form = $('#gate');
+    const msg = $('#gate-msg');
+    const button = $('#gate-go');
+    const unlock = (text) => {
+      state.unlocked = true;
+      msg.textContent = '';
+      renderReco();
+      if (text) $('#reco-saved').textContent = text;
+      $('#reco-line').focus();
+    };
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const input = $('#gate-email');
+      const email = input.value.trim().toLowerCase();
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        msg.textContent = 'Enter a full email address, such as name@example.com.';
+        input.focus();
+        return;
+      }
+      const mode = gateMode();
+      // A filled hidden field means a script, not a person: show the page, keep nothing.
+      if ($('#gate-site').value) return unlock('');
+      if (mode !== 'live') return unlock(mode === 'sample' ? 'Preview only: your address was not sent or stored.' : '');
+      button.disabled = true;
+      msg.textContent = 'Saving your address.';
+      try {
+        const res = await fetch(state.data.signup.endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ email, timezone: state.tz, offsetMinutes: tzOffsetMin(state.tz), model: entry().id, source: `${location.host}${location.pathname}`, consent: state.data.signup.consent }),
+        });
+        if (!res.ok) throw new Error(String(res.status));
+        try {
+          localStorage.setItem('monitor-unlocked', '1');
+        } catch {
+          /* storage is optional */
+        }
+        input.value = '';
+        unlock('Saved. We will email you when these hours change.');
+      } catch {
+        msg.textContent = 'That did not go through. Check your connection and try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
   }
 
   // ---- the dial ---------------------------------------------------------
@@ -763,7 +1030,8 @@
     table.append(h('thead', {}, head));
     const body = h('tbody');
     const seen = state.feedSeen;
-    for (const row of m.feed.slice(0, 40)) {
+    const feed = m.feed || entry().series.all.feed.filter((r) => r.e === state.effort);
+    for (const row of feed.slice(0, 40)) {
       const task = names.get(row.q);
       const q = h('td', { class: 'q' }, task ? task.title : row.q || 'question');
       if (task) q.append(h('span', {}, task.label));
@@ -780,7 +1048,7 @@
       body.append(tr);
     }
     table.append(body);
-    state.feedSeen = m.feed.length ? m.feed[0].t : null;
+    state.feedSeen = feed.length ? feed[0].t : null;
     $('#feed-meta').textContent = `newest first · ${clockName()}`;
   }
 
@@ -1156,7 +1424,7 @@
       const tr = h(
         'tr',
         { class: active ? 'on' : null, tabindex: '0', 'aria-label': `Show ${k === 'all' ? 'all effort levels' : `${k} effort`}` },
-        h('td', {}, k === 'all' ? (e.efforts.length > 1 ? 'All levels' : e.efforts[0] || 'Default') : k),
+        h('td', {}, k === 'all' ? (e.efforts.length > 1 ? 'All levels' : effortLabel(e.efforts[0])) : effortLabel(k)),
         h('td', {}, int.format(c[A])),
         h('td', {}, h('span', { class: 'passbar' }, h('i', {}, fill), h('span', {}, st ? `${(st.v * 100).toFixed(1)}%` : '–'))),
         h('td', {}, c[SN] ? (c[SS] / c[SN]).toFixed(1) : '–'),
@@ -1184,7 +1452,7 @@
         ? d.suite.effortMode === 'every'
           ? `Every question is asked at every level each hour: ${perHour} answers a level an hour.`
           : `Each hour the ${d.suite.questions} questions are dealt across the ${levels} levels in a fresh random order, about ${perHour} answers a level an hour, so every level is sampled around the clock at no extra usage. "Widest hourly gap" is the hour that differs most from the rest of its day.`
-        : 'This model is probed at one effort level. List more under "efforts" in sundial.config.json to compare them.';
+        : 'This model is probed at one effort level. List more under "efforts" in monitor.config.json to compare them.';
     $('#m-effort').textContent =
       levels > 1
         ? `Each hour the questions are dealt across ${e.efforts.join(', ')} effort in a fresh random order, so every level is sampled around the clock without extra usage.`
@@ -1346,8 +1614,10 @@
         sp[1] += row.ok;
       }
     }
-    m.feed.unshift(row);
-    if (m.feed.length > 60) m.feed.length = 60;
+    if (m.feed) {
+      m.feed.unshift(row);
+      if (m.feed.length > 120) m.feed.length = 120;
+    }
     m.last = row.t;
     return { cell: hourOfWeekUtc(at), task: row.q, ok: row.ok };
   }
@@ -1391,6 +1661,7 @@
     $('#sample-banner').hidden = !d.simulated;
     renderControls();
     renderFinding();
+    renderReco();
     buildWeek();
     renderClock();
     paintLive();
@@ -1409,7 +1680,7 @@
   }
 
   async function load() {
-    if (window.SUNDIAL_DATA) return window.SUNDIAL_DATA;
+    if (window.MONITOR_DATA) return window.MONITOR_DATA;
     const res = await fetch('data/summary.json', { cache: 'no-store' });
     if (!res.ok) throw new Error(`data/summary.json answered ${res.status}`);
     return res.json();
@@ -1418,6 +1689,11 @@
   // On the live site: look for new answers once a minute.
   async function poll() {
     try {
+      const latest = await fetch('data/latest.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (latest && latest.generatedAt === state.data.generatedAt) {
+        state.fetchFailed = false;
+        return;
+      }
       const fresh = await load();
       state.fetchFailed = false;
       if (fresh && Array.isArray(fresh.models) && fresh.models.length && fresh.generatedAt !== state.data.generatedAt) {
@@ -1473,7 +1749,7 @@
     }
     state.data = data;
     try {
-      const saved = JSON.parse(localStorage.getItem('sundial3') || '{}');
+      const saved = JSON.parse(localStorage.getItem('monitor1') || '{}');
       if (METRIC_KEYS.includes(saved.metric)) state.metric = saved.metric;
       if (['24h', '7d', '30d'].includes(saved.range)) state.range = saved.range;
       if (saved.clock === 'utc' || saved.clock === 'local') state.clock = saved.clock;
@@ -1484,6 +1760,7 @@
       /* storage is optional */
     }
     buildKpis();
+    wireGate();
     renderAll();
 
     let width = $('#series').clientWidth;

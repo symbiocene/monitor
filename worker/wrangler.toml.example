@@ -1,0 +1,11 @@
+# Copy to wrangler.toml, fill in the KV namespace id, then: npx wrangler deploy
+name = "monitor-signup"
+main = "subscribe.mjs"
+compatibility_date = "2025-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://monitor.symbai.studio"
+
+[[kv_namespaces]]
+binding = "SUBSCRIBERS"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"

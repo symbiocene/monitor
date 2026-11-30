@@ -18,7 +18,7 @@ import { askedThisHour, effortsOf, jobsForHour, planSlot } from './plan.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
-  const out = { dryRun: false, all: false, limit: null, models: null, outDir: join(ROOT, 'data', 'runs'), config: join(ROOT, 'sundial.config.json') };
+  const out = { dryRun: false, all: false, limit: null, models: null, outDir: join(ROOT, 'data', 'runs'), config: join(ROOT, 'monitor.config.json') };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') out.dryRun = true;
@@ -51,7 +51,7 @@ async function main() {
   const suite = buildSuite(config);
   const tasks = opts.limit ? suite.tasks.slice(0, opts.limit) : suite.tasks;
   const models = opts.models ?? config.models ?? [];
-  if (!models.length) throw new Error('No models listed in sundial.config.json.');
+  if (!models.length) throw new Error('No models listed in monitor.config.json.');
 
   if (opts.dryRun) {
     console.log(`Question set ${suite.version}: ${suite.tasks.length} questions\n`);
@@ -75,7 +75,7 @@ async function main() {
   const startedAt = new Date();
   const run = `${startedAt.toISOString().replace(/[-:]/g, '').slice(0, 13)}-${Math.random().toString(36).slice(2, 6)}`;
   const file = join(opts.outDir, `${startedAt.toISOString().slice(0, 10)}.jsonl`);
-  const runner = process.env.SUNDIAL_RUNNER || config.runner || 'local';
+  const runner = process.env.MONITOR_RUNNER || config.runner || 'local';
   const timeoutMs = (config.timeoutSeconds ?? 300) * 1000;
   const exit = 0;
 
@@ -164,7 +164,7 @@ async function main() {
         return 2;
       }
       if (call.status === 'nomodel') {
-        console.log(`  ${model}: this Claude plan cannot use this model. Remove it from sundial.config.json or change plan.`);
+        console.log(`  ${model}: this Claude plan cannot use this model. Remove it from monitor.config.json or change plan.`);
         break;
       }
       if (limitStreak >= 2) {

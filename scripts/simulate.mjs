@@ -12,7 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSuite, rng } from '../probe/tasks.mjs';
 import { effortsOf, jobsForHour } from '../probe/plan.mjs';
-import { summarize } from './aggregate.mjs';
+import { latestOf, summarize } from './aggregate.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DAYS = 28;
@@ -40,7 +40,7 @@ export function simulateRows(config, now = new Date()) {
   const efforts = effortsOf(config);
   const mode = config.schedule?.effortMode ?? 'rotate';
   const models = (config.models?.length ? config.models : Object.keys(MODELS)).map((id) => ({ id, ...(MODELS[id] ?? { speed: 60, skill: 0.05 }) }));
-  const r = rng('sundial-simulation');
+  const r = rng('monitor-simulation');
   const end = new Date(now.getTime());
   const start = new Date(end.getTime() - DAYS * 24 * 3600 * 1000);
   const badDay = new Date(end.getTime() - 9 * 24 * 3600 * 1000);
@@ -84,7 +84,7 @@ export function simulateRows(config, now = new Date()) {
 }
 
 async function main() {
-  const config = JSON.parse(await readFile(join(ROOT, 'sundial.config.json'), 'utf8'));
+  const config = JSON.parse(await readFile(join(ROOT, 'monitor.config.json'), 'utf8'));
   const { rows, incidents, end } = simulateRows(config);
   const summary = summarize(rows, config, {
     simulated: true,
@@ -95,6 +95,7 @@ async function main() {
   const target = join(ROOT, 'site', 'data', 'summary.json');
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, JSON.stringify(summary));
+  await writeFile(join(dirname(target), 'latest.json'), JSON.stringify(latestOf(summary)));
   console.log(`Wrote a SIMULATED summary to ${target} (${rows.length} made-up answers).`);
 }
 

@@ -18,13 +18,13 @@ const config = {
 };
 
 function reading(mode, extraArgs = ['--all'], overrides = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'sundial-'));
+  const dir = mkdtempSync(join(tmpdir(), 'monitor-'));
   const suite = buildSuite(config);
   writeFileSync(join(dir, 'config.json'), JSON.stringify({ ...config, ...overrides }));
   writeFileSync(join(dir, 'answers.json'), JSON.stringify(Object.fromEntries(suite.tasks.map((t) => [t.prompt, t.answer]))));
   const res = spawnSync('node', [join(ROOT, 'probe/run.mjs'), '--config', join(dir, 'config.json'), '--out', join(dir, 'runs'), ...extraArgs], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SUNDIAL_CLI: join(ROOT, 'test/mock-claude.mjs'), MOCK_MODE: mode, MOCK_ANSWERS: join(dir, 'answers.json'), MOCK_ARGV_LOG: join(dir, 'argv.log') },
+    env: { PATH: process.env.PATH, MONITOR_CLI: join(ROOT, 'test/mock-claude.mjs'), MOCK_MODE: mode, MOCK_ANSWERS: join(dir, 'answers.json'), MOCK_ARGV_LOG: join(dir, 'argv.log') },
   });
   const files = readdirSync(join(dir, 'runs'));
   if (!files.length && !extraArgs.includes('--all')) return { res, rows: [], argv: [], suite, dir };
@@ -133,6 +133,6 @@ test('the plan token wins over an API key unless asked otherwise', () => {
   const env = childEnv({ CLAUDE_CODE_OAUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: 'a' });
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
   assert.equal(env.ANTHROPIC_AUTH_TOKEN, undefined);
-  assert.equal(childEnv({ CLAUDE_CODE_OAUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'k', SUNDIAL_USE_API_KEY: '1' }).ANTHROPIC_API_KEY, 'k');
+  assert.equal(childEnv({ CLAUDE_CODE_OAUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'k', MONITOR_USE_API_KEY: '1' }).ANTHROPIC_API_KEY, 'k');
   assert.deepEqual(buildArgs({ prompt: 'q', model: 'm' }).slice(0, 2), ['-p', 'q']);
 });

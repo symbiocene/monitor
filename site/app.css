@@ -1,4 +1,4 @@
-/* Sundial: an amber glass console. One deliberate dark look; no theme switch. */
+/* Monitor: an amber glass console. One deliberate dark look; no theme switch. */
 
 :root {
   color-scheme: dark;
@@ -45,6 +45,11 @@
 html {
   background: var(--bg);
   -webkit-text-size-adjust: 100%;
+}
+
+/* Anything marked hidden stays hidden, whatever its layout rule says. */
+[hidden] {
+  display: none !important;
 }
 
 body {
@@ -457,6 +462,176 @@ ul {
   color: #1a1204;
   background: var(--amber);
   border-color: var(--amber);
+}
+
+/* ---- best hours for you (email sign-up) -------------------------------- */
+
+.reco {
+  display: grid;
+  gap: 14px;
+  border-color: rgba(255, 178, 36, 0.4);
+  background: linear-gradient(180deg, rgba(255, 178, 36, 0.13), rgba(255, 255, 255, 0.025));
+}
+.reco-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 10px 24px;
+}
+.reco-head .ph-title {
+  color: var(--amber-lit);
+}
+.reco-line {
+  margin-top: 6px;
+  font-size: clamp(1.15rem, 1.9vw, 1.6rem);
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.reco-line:focus {
+  outline: none;
+}
+.tz {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.tz select {
+  max-width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.4);
+  color: var(--text);
+  font: 400 13px var(--f-ui);
+}
+.gate {
+  display: grid;
+  gap: 10px;
+  max-width: 780px;
+}
+.gate-pitch {
+  font-size: 14px;
+  color: var(--text-2);
+}
+.gate-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gate input[type="email"] {
+  flex: 1 1 240px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.4);
+  color: var(--text);
+  font: 400 15px var(--f-ui);
+}
+.gate input[type="email"]::placeholder {
+  color: var(--text-3);
+}
+.gate button {
+  height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--amber);
+  color: #1a1204;
+  font: 600 14px var(--f-ui);
+  cursor: pointer;
+}
+.gate button:hover {
+  background: var(--amber-lit);
+}
+.gate button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.gate-note {
+  font-size: 12.5px;
+  color: var(--text-2);
+  max-width: 78ch;
+}
+.gate-msg {
+  font-size: 13px;
+  color: var(--amber-lit);
+}
+.gate-msg:empty {
+  display: none;
+}
+.hp {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.reco-body {
+  display: grid;
+  gap: 14px;
+}
+.reco-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+}
+.reco-card {
+  min-width: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.26);
+}
+.reco-card h3 {
+  margin-bottom: 6px;
+  font: 500 11px/1.4 var(--f-num);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--amber-lit);
+}
+.reco-card p {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.strip {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 2px;
+  padding-bottom: 18px;
+}
+.strip-cell {
+  position: relative;
+  height: 28px;
+  border-radius: 2px;
+  background: var(--mid);
+}
+.strip-cell.now {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+.strip-time {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 5px);
+  font: 400 10.5px/1 var(--f-num);
+  color: var(--text-3);
+  white-space: nowrap;
 }
 
 /* ---- the dial ---------------------------------------------------------- */

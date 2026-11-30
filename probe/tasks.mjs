@@ -269,7 +269,7 @@ export function makeTask(seed, family, rung, instance = 0) {
 // The fixed set of questions asked on every probe.
 export function buildSuite(config) {
   const s = config.suite ?? {};
-  const seed = s.seed ?? 'sundial';
+  const seed = s.seed ?? 'monitor';
   const families = s.families?.length ? s.families : FAMILY_NAMES;
   const instances = Math.max(1, s.instances ?? 1);
   const tasks = [];

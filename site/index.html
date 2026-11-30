@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Claude Sundial</title>
+<title>Symbai Monitor</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="description" content="An independent monitor of Claude, around the clock. Does answer quality or speed change with the time of day?">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -17,7 +17,7 @@
 
 <header class="status" id="top">
   <div class="wrap status-in">
-    <a class="brand" href="#top" aria-label="Sundial, top of page"><span class="brand-mark" aria-hidden="true"></span>SUNDIAL</a>
+    <a class="brand" href="#top" aria-label="Monitor, top of page"><span class="brand-mark" aria-hidden="true"></span>MONITOR</a>
     <span class="brand-sub">Independent Claude monitor · 24/7</span>
     <span class="live" id="live" title=""><i class="live-dot" aria-hidden="true"></i><b id="live-word">LOADING</b></span>
     <dl class="clocks">
@@ -60,6 +60,33 @@
       </div>
     </div>
     <div class="key" id="dial-key"></div>
+  </section>
+
+  <section class="panel span-12 reco" aria-labelledby="reco-h">
+    <div class="reco-head">
+      <div>
+        <h2 class="ph-title" id="reco-h">Best hours for you</h2>
+        <p class="reco-line" id="reco-line" tabindex="-1"></p>
+      </div>
+      <label class="tz"><span class="ctl-name">Time zone</span><select id="tz" aria-label="Time zone"></select></label>
+    </div>
+    <form class="gate" id="gate" novalidate>
+      <p class="gate-pitch" id="gate-pitch"></p>
+      <div class="gate-row">
+        <label class="sr" for="gate-email">Email address</label>
+        <input id="gate-email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required>
+        <input class="hp" id="gate-site" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <button type="submit" id="gate-go">Show my best hours</button>
+      </div>
+      <p class="gate-note" id="gate-note"></p>
+      <p class="gate-msg" id="gate-msg" role="status"></p>
+    </form>
+    <div class="reco-body" id="reco-body" hidden>
+      <p class="gate-msg" id="reco-saved" role="status"></p>
+      <div class="reco-cards" id="reco-cards"></div>
+      <div class="strip" id="strip" role="img"></div>
+      <div class="key" id="strip-key"></div>
+    </div>
   </section>
 
   <section class="span-12 kpis" id="kpis" role="group" aria-label="Last 24 hours. Choose a reading to chart."></section>
@@ -133,7 +160,7 @@
 </main>
 
 <footer class="wrap foot">
-  <p>Sundial is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic. Claude is a trademark of Anthropic, PBC.</p>
+  <p>Monitor is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic. Claude is a trademark of Anthropic, PBC.</p>
   <p id="foot-meta"></p>
 </footer>
 

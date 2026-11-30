@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CELL_FIELDS, hourOfWeek, modelLabel, quantiles, summarize } from '../scripts/aggregate.mjs';
+import { CELL_FIELDS, hourOfWeek, modelLabel, quantiles, signupOf, summarize } from '../scripts/aggregate.mjs';
 import { simulateRows, simulatedBusy } from '../scripts/simulate.mjs';
 
 const config = { name: 'T', models: ['claude-sonnet-5-5'], efforts: ['low', 'medium', 'high'], suite: { seed: 'unit-test', rungs: [3, 5] } };
@@ -77,6 +77,14 @@ test('effort levels get their own series, in order', () => {
   assert.equal(entry.series.low.total[F.right], 0);
 });
 
+test('only a secure sign-up address reaches the site', () => {
+  assert.deepEqual(signupOf({}), { endpoint: '', consent: '', privacyUrl: '' });
+  assert.equal(signupOf({ signup: { endpoint: 'http://insecure.example/subscribe' } }).endpoint, '');
+  assert.equal(signupOf({ signup: { endpoint: 'javascript:alert(1)' } }).endpoint, '');
+  const ok = signupOf({ signup: { endpoint: 'https://signup.example/subscribe', consent: 'We keep your email.', privacyUrl: 'https://example.com/privacy' } });
+  assert.deepEqual(ok, { endpoint: 'https://signup.example/subscribe', consent: 'We keep your email.', privacyUrl: 'https://example.com/privacy' });
+});
+
 test('models follow the order in the config', () => {
   const rows = [row('2026-11-23T13:00:00Z', { model: 'claude-opus-5-5', resolved: 'claude-opus-5-5' }), row('2026-11-23T13:05:00Z', { model: 'claude-opus-5-5', resolved: 'claude-opus-5-5' }), row('2026-11-23T13:10:00Z')];
   assert.deepEqual(summarize(rows, config).models.map((m) => m.id), ['claude-sonnet-5-5', 'claude-opus-5-5']);
@@ -95,7 +103,8 @@ test('the simulated world comes back out of the pipeline, around the clock', () 
     assert.equal(m.how.reduce((a, c) => a + c[F.answers], 0), m.total[F.answers]);
     assert.equal(m.hourly.length, 192);
     assert.equal(m.tasks.length, 12);
-    assert.equal(m.feed.length, 60);
+    assert.equal(m.feed.length, 120);
+    assert.equal(entry.series.low.feed, undefined); // the site filters the model's feed by level
     // Every hour of the day is covered, weekends included.
     assert.ok(m.how.every((c) => c[F.answers] > 0), 'all 168 hours of the week have answers');
     assert.ok(m.tests.hours.speed.every((x) => x && x.n >= 20));
