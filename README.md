@@ -31,15 +31,17 @@ Check Anthropic's terms for your plan before running this on a schedule.
 
 ## Go live on monitor.symbai.studio
 
-1. Create a **public** GitHub repository and push this folder to its `main` branch.
+The code lives in `starrybodies/monitor`. The repository starts private, and while it is private the scheduled job skips itself, because scheduled runs are free only on a public repository.
+
+1. Make the repository public: Settings, General, Danger Zone, Change repository visibility.
 2. On your own computer, run `claude setup-token` and copy the token it prints. It lasts one year.
 3. In the repository, open Settings, Secrets and variables, Actions, and add a repository secret named `CLAUDE_CODE_OAUTH_TOKEN` with that token.
 4. Open Settings, Pages. Set the source to **GitHub Actions**. Under Custom domain enter `monitor.symbai.studio` and save.
-5. Where the DNS for `symbai.studio` is managed, add a record: type `CNAME`, name `monitor`, value `<owner>.github.io`, where `<owner>` is the account or organisation that holds the repository. Add it only after step 4, so nobody else can claim the name in the gap.
+5. Where the DNS for `symbai.studio` is managed (Porkbun), add a record: type `CNAME`, host `monitor`, answer `starrybodies.github.io`. Add it only after step 4, so nobody else can claim the name in the gap. If the zone is proxied through Cloudflare, leave this record unproxied so GitHub can issue the certificate.
 6. Open the Actions tab, pick **Reading**, and run it once by hand. From then on it runs every five minutes.
 7. When GitHub shows the certificate is ready, tick Enforce HTTPS under Settings, Pages.
 
-The site ships with simulated sample data and a banner that says so. The first real answer replaces it.
+Until the token is added the job still publishes the site, showing simulated sample data under a banner that says so. The first real answer replaces it.
 
 ## Email sign-up for "best hours"
 
