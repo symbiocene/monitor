@@ -134,6 +134,33 @@
     return out;
   }
 
+  // A smooth line through points that never overshoots them.
+  function curve(pts, start = true) {
+    const n = pts.length;
+    if (!n) return '';
+    const f = (v) => v.toFixed(1);
+    let d = `${start ? 'M' : 'L'}${f(pts[0][0])} ${f(pts[0][1])}`;
+    if (n < 3) {
+      for (let i = 1; i < n; i++) d += `L${f(pts[i][0])} ${f(pts[i][1])}`;
+      return d;
+    }
+    const dx = [];
+    const slope = [];
+    for (let i = 0; i < n - 1; i++) {
+      dx.push(pts[i + 1][0] - pts[i][0] || 1e-9);
+      slope.push((pts[i + 1][1] - pts[i][1]) / dx[i]);
+    }
+    const t = [slope[0]];
+    for (let i = 1; i < n - 1; i++) {
+      t.push(slope[i - 1] * slope[i] <= 0 ? 0 : (3 * (dx[i - 1] + dx[i])) / ((2 * dx[i] + dx[i - 1]) / slope[i - 1] + (dx[i] + 2 * dx[i - 1]) / slope[i]));
+    }
+    t.push(slope[n - 2]);
+    for (let i = 0; i < n - 1; i++) {
+      d += `C${f(pts[i][0] + dx[i] / 3)} ${f(pts[i][1] + (t[i] * dx[i]) / 3)} ${f(pts[i + 1][0] - dx[i] / 3)} ${f(pts[i + 1][1] - (t[i + 1] * dx[i]) / 3)} ${f(pts[i + 1][0])} ${f(pts[i + 1][1])}`;
+    }
+    return d;
+  }
+
   // ---- state ------------------------------------------------------------
 
   const OFFSET = Math.round(-new Date().getTimezoneOffset() / 60);
@@ -646,6 +673,13 @@
     const [x3, y3] = polar(r0, d0);
     return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r1} ${r1} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}L${x2.toFixed(2)} ${y2.toFixed(2)}A${r0} ${r0} 0 0 0 ${x3.toFixed(2)} ${y3.toFixed(2)}Z`;
   }
+  // An arc round the dial's rim from midnight to the given hour.
+  function rim(hour) {
+    const deg = Math.max(0.5, Math.min(359.5, hour * 15));
+    const [x0, y0] = polar(196, 0);
+    const [x1, y1] = polar(196, deg);
+    return `M${x0.toFixed(2)} ${y0.toFixed(2)}A196 196 0 ${deg > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  }
   const nowHour = () => {
     const now = new Date();
     return (now.getUTCHours() + now.getUTCMinutes() / 60 + now.getUTCSeconds() / 3600 + shift() + 24) % 24;
@@ -674,15 +708,25 @@
     const defs = s('defs');
     const glow = s('radialGradient', { id: 'd-amber', gradientUnits: 'userSpaceOnUse', cx: DC, cy: DC, r: DR1 });
     glow.append(s('stop', { offset: DR0 / DR1, 'stop-color': '#ffb224', 'stop-opacity': '0.42' }), s('stop', { offset: '1', 'stop-color': '#ffc85a', 'stop-opacity': '1' }));
-    defs.append(glow);
+    const lens = s('linearGradient', { id: 'd-lens', x1: '0.1', y1: '0', x2: '0.62', y2: '0.9' });
+    lens.append(s('stop', { offset: '0', 'stop-color': '#fff', 'stop-opacity': '0.2' }), s('stop', { offset: '0.5', 'stop-color': '#fff', 'stop-opacity': '0' }));
+    defs.append(glow, lens);
     svg.append(defs);
 
+    svg.append(s('circle', { cx: DC, cy: DC, r: 196, class: 'd-face' }));
+    // A fine tick every quarter of an hour.
+    for (let q = 0; q < 96; q++) {
+      if (q % 4 === 0) continue;
+      const [x0, y0] = polar(182, q * 3.75);
+      const [x1, y1] = polar(185, q * 3.75);
+      svg.append(s('line', { x1: x0.toFixed(1), y1: y0.toFixed(1), x2: x1.toFixed(1), y2: y1.toFixed(1), class: 'd-fine' }));
+    }
     for (let hr = 0; hr < 24; hr++) {
       const [x0, y0] = polar(180, hr * 15);
       const [x1, y1] = polar(hr % 3 === 0 ? 190 : 185, hr * 15);
       svg.append(s('line', { x1: x0.toFixed(1), y1: y0.toFixed(1), x2: x1.toFixed(1), y2: y1.toFixed(1), class: `d-tick${hr % 3 === 0 ? ' major' : ''}` }));
       if (hr % 3 === 0) {
-        const [x, y] = polar(204, hr * 15);
+        const [x, y] = polar(208, hr * 15);
         svg.append(s('text', { x: x.toFixed(1), y: y.toFixed(1), class: 'd-num' }, String(hr).padStart(2, '0')));
       }
     }
@@ -691,16 +735,22 @@
     const rOf = (v) => DR0 + (DR1 - DR0) * Math.max(0, Math.min(1, v / top));
     const GAP = 0.9;
     const current = Math.floor(nowHour());
+    const bars = s('g', { class: 'd-bars' });
     for (let hr = 0; hr < 24; hr++) {
       const a0 = hr * 15 + GAP;
       const a1 = hr * 15 + 15 - GAP;
       svg.append(s('path', { d: sector(DR0, DR1, a0, a1), class: 'd-slot' }));
       // Inner ring: this hour against the rest of its day, shown once it clears noise.
       svg.append(s('path', { d: sector(76, 87, a0, a1), fill: colour((M.better * soft(tests[hr])) / M.domain) }));
-      if (stats[hr]) svg.append(s('path', { d: sector(DR0, Math.max(DR0 + 1.5, rOf(stats[hr].v)), a0, a1), fill: 'url(#d-amber)', class: `d-bar${hr === current ? ' now' : ''}` }));
+      if (stats[hr]) bars.append(s('path', { d: sector(DR0 + 1.2, Math.max(DR0 + 3, rOf(stats[hr].v)), a0 + 0.5, a1 - 0.5), fill: 'url(#d-amber)', class: `d-bar${hr === current ? ' now' : ''}` }));
     }
+    svg.append(bars);
     for (const f of [0.5, 1]) svg.append(s('circle', { cx: DC, cy: DC, r: DR0 + (DR1 - DR0) * f, class: 'd-ring' }));
     if (base) svg.append(s('circle', { cx: DC, cy: DC, r: rOf(base.v), class: 'd-avg' }));
+
+    // The day so far, drawn round the rim, and a sheen across the glass.
+    svg.append(s('path', { id: 'd-day', d: rim(nowHour()), class: 'd-day' }));
+    svg.append(s('circle', { cx: DC, cy: DC, r: 196, class: 'd-lens' }));
 
     const hl = Array.from({ length: 24 }, (_, hr) => s('path', { d: sector(DR0, DR1, hr * 15 + GAP, hr * 15 + 15 - GAP), class: 'd-hl' }));
     svg.append(...hl);
@@ -757,6 +807,7 @@
       item('sw-bar', `mean of each hour, 0 to ${state.metric === 'acc' ? '100%' : `${M.tick(top)}${state.metric === 'ms' || state.metric === 'err' ? '' : ` ${M.unit}`}`}`),
       item('sw-avg', 'average'),
       item('sw-hand', 'now'),
+      item('sw-day', 'today so far'),
       h('span', { class: 'key-item' }, `inner ring: ${M.bad}`, h('span', { class: 'key-ramp', role: 'img', 'aria-label': 'Colour scale around the average' }), `${M.good} than the rest of the day`),
     );
   }
@@ -780,7 +831,7 @@
         { type: 'button', class: 'kpi', 'data-key': key, 'aria-pressed': 'false' },
         h('span', { class: 'kpi-name' }, `${METRICS[key].name} · 24h`),
         h('span', { class: 'kpi-value' }, '–'),
-        s('svg', { class: 'kpi-spark', viewBox: '0 0 84 28', 'aria-hidden': 'true' }),
+        s('svg', { class: 'kpi-spark', viewBox: '0 0 92 32', 'aria-hidden': 'true' }),
         h('span', { class: 'kpi-delta' }),
       );
       b.addEventListener('click', () => pick({ metric: key }));
@@ -813,14 +864,18 @@
       const svg = $('.kpi-spark', tile);
       svg.textContent = '';
       const pts = hours.map((x, i) => ({ i, st: M.stat(x.c) })).filter((p) => p.st);
+      const sizes = pts.map((p) => p.st.n).sort((a, b) => a - b);
+      if (pts.length > 2 && pts[pts.length - 1].st.n < (sizes[Math.floor(sizes.length / 2)] || 0) * 0.34) pts.pop();
       if (pts.length > 1) {
         const lo = Math.min(...pts.map((p) => p.st.v));
         const hi = Math.max(...pts.map((p) => p.st.v));
-        const x = (i) => 2 + (i / 47) * 80;
-        const y = (v) => (hi === lo ? 14 : 25 - ((v - lo) / (hi - lo)) * 22);
-        svg.append(s('polyline', { points: pts.map((p) => `${x(p.i).toFixed(1)},${y(p.st.v).toFixed(1)}`).join(' '), class: 'spark-line' }));
+        const x = (i) => 2 + (i / 47) * 87;
+        const y = (v) => (hi === lo ? 16 : 27 - ((v - lo) / (hi - lo)) * 23);
+        const xy = pts.map((p) => [x(p.i), y(p.st.v)]);
+        svg.append(s('path', { d: `${curve(xy)}L${xy[xy.length - 1][0].toFixed(1)} 32L${xy[0][0].toFixed(1)} 32Z`, class: 'spark-area' }));
+        svg.append(s('path', { d: curve(xy), class: 'spark-line' }));
         const end = pts[pts.length - 1];
-        svg.append(s('circle', { cx: x(end.i), cy: y(end.st.v), r: 2.4, class: 'spark-dot' }));
+        svg.append(s('circle', { cx: x(end.i), cy: y(end.st.v), r: 2.6, class: 'spark-dot' }));
       }
     }
   }
@@ -857,6 +912,11 @@
       const st = M.stat(b.c);
       return st ? { st, r: range95(st) } : null;
     });
+    // The newest point is still filling up. Leave it out until it holds
+    // enough answers to mean something.
+    const sizes = pts.filter(Boolean).map((p) => p.st.n).sort((a, b) => a - b);
+    const usual = sizes[Math.floor(sizes.length / 2)] || 0;
+    if (pts[pts.length - 1] && pts[pts.length - 1].st.n < usual * 0.34) pts[pts.length - 1] = null;
     const have = pts.filter(Boolean);
     $('#series-h').textContent = `${M.long} over time`;
     $('#series-meta').textContent = `${{ '24h': 'hourly', '7d': '3-hour', '30d': 'daily' }[state.range]} points · ${clockName()}`;
@@ -930,11 +990,11 @@
     if (run.length) runs.push(run);
     for (const r of runs) {
       if (r.length > 1) {
-        const up = r.map((i) => `${x(i).toFixed(1)},${y(pts[i].r[1]).toFixed(1)}`);
-        const down = r.map((i) => `${x(i).toFixed(1)},${y(pts[i].r[0]).toFixed(1)}`).reverse();
-        svg.append(s('polygon', { points: [...up, ...down].join(' '), class: 'band' }));
+        const up = r.map((i) => [x(i), y(pts[i].r[1])]);
+        const down = r.map((i) => [x(i), y(pts[i].r[0])]).reverse();
+        svg.append(s('path', { d: `${curve(up)}${curve(down, false)}Z`, class: 'band' }));
       }
-      svg.append(s('polyline', { points: r.map((i) => `${x(i).toFixed(1)},${y(pts[i].st.v).toFixed(1)}`).join(' '), class: 'line' }));
+      svg.append(s('path', { d: curve(r.map((i) => [x(i), y(pts[i].st.v)])), class: 'line' }));
     }
     let lastI = n - 1;
     while (lastI > 0 && !pts[lastI]) lastI--;
@@ -1367,7 +1427,7 @@
         const x = (i) => 2 + (i / Math.max(1, t.spark.length - 1)) * 88;
         const y = (v) => 20 - v * 18;
         spark.append(s('line', { x1: 2, y1: y(0.5), x2: 90, y2: y(0.5), class: 'grid-line' }));
-        spark.append(s('polyline', { points: pts.map((p) => `${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' '), class: 'spark-line' }));
+        spark.append(s('path', { d: curve(pts.map((p) => [x(p.i), y(p.v)])), class: 'spark-line' }));
         const end = pts[pts.length - 1];
         spark.append(s('circle', { cx: x(end.i), cy: y(end.v), r: 2.2, class: 'spark-dot' }));
       }
@@ -1515,24 +1575,34 @@
 
   // ---- header clocks and live state --------------------------------------
 
+  // Write text whose digits each keep a fixed cell.
+  function setDigits(el, text) {
+    if (el.__text === text) return;
+    el.__text = text;
+    el.textContent = '';
+    for (const ch of text) el.append(/\d/.test(ch) ? h('span', { class: 'dg' }, ch) : ch);
+  }
+
   function tick() {
     const d = state.data;
     const now = new Date();
-    $('#c-utc').textContent = now.toISOString().slice(11, 19);
+    setDigits($('#c-utc'), now.toISOString().slice(11, 19));
     if (!d) return;
     const m = model();
     const last = now.getTime() - new Date(m.last).getTime();
-    $('#c-last').textContent = `${age(last)} ago`;
+    setDigits($('#c-last'), `${age(last)} ago`);
     const hand = $('#d-hand');
     if (hand) hand.setAttribute('transform', `rotate(${(nowHour() * 15).toFixed(2)} ${DC} ${DC})`);
+    const dayArc = $('#d-day');
+    if (dayArc) dayArc.setAttribute('d', rim(nowHour()));
     if (d.simulated) {
       $('#c-next-name').textContent = 'Next sample';
-      $('#c-next').textContent = `${Math.max(0, Math.ceil((state.nextSample - now.getTime()) / 1000))}s`;
+      setDigits($('#c-next'), `${Math.max(0, Math.ceil((state.nextSample - now.getTime()) / 1000))}s`);
     } else {
       $('#c-next-name').textContent = 'Next probe';
       const slot = (d.suite.slotMinutes || 5) * 60;
       const left = slot - (Math.floor(now.getTime() / 1000) % slot);
-      $('#c-next').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+      setDigits($('#c-next'), `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
     }
     const live = $('#live');
     const [stateName, word, title] = d.simulated
@@ -1621,8 +1691,8 @@
     m.last = row.t;
     return { cell: hourOfWeekUtc(at), task: row.q, ok: row.ok };
   }
-  function sampleLoop() {
-    const wait = 2200 + Math.random() * 3200;
+  function sampleLoop(first = false) {
+    const wait = first ? 700 : 2200 + Math.random() * 3200;
     state.nextSample = Date.now() + wait;
     setTimeout(() => {
       if (!document.hidden) {
@@ -1772,7 +1842,7 @@
       renderSeries();
     }).observe($('#series'));
 
-    if (data.simulated) sampleLoop();
+    if (data.simulated) sampleLoop(true);
     else {
       setInterval(poll, 60000);
       pollStatus();

@@ -8,16 +8,22 @@
 <meta name="description" content="An independent monitor of Claude, around the clock. Does answer quality or speed change with the time of day?">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,200..900&display=swap">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <!--page-->
 <div class="bg" aria-hidden="true"></div>
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="g-band" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb224" stop-opacity="0.3"/><stop offset="1" stop-color="#ffb224" stop-opacity="0.05"/></linearGradient>
+    <linearGradient id="g-spark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb224" stop-opacity="0.38"/><stop offset="1" stop-color="#ffb224" stop-opacity="0"/></linearGradient>
+  </defs>
+</svg>
 
 <header class="status" id="top">
   <div class="wrap status-in">
-    <a class="brand" href="#top" aria-label="Monitor, top of page"><span class="brand-mark" aria-hidden="true"></span>MONITOR</a>
+    <a class="brand" href="#top" aria-label="Monitor, top of page"><span class="brand-mark" aria-hidden="true"></span>Monitor</a>
     <span class="brand-sub">Independent Claude monitor · 24/7</span>
     <span class="live" id="live" title=""><i class="live-dot" aria-hidden="true"></i><b id="live-word">LOADING</b></span>
     <dl class="clocks">
@@ -42,24 +48,25 @@
 
 <main class="wrap grid">
 
-  <section class="panel span-7 finding" aria-labelledby="finding-h">
-    <h1 class="ph-title" id="finding-h">Finding: around the clock, all seven days</h1>
-    <p class="finding-line" id="finding-line">Loading the latest readings.</p>
-    <p class="finding-note" id="finding-note"></p>
-    <div class="deltas" id="deltas"></div>
-  </section>
-
-  <section class="panel span-5 dial-panel" aria-labelledby="dial-h">
-    <header class="ph"><h2 class="ph-title" id="dial-h">The 24 hours</h2><span class="ph-meta" id="dial-meta"></span></header>
-    <div class="dial" id="dial" tabindex="0" role="img" aria-label="Twenty-four hour dial">
-      <svg id="dial-svg" viewBox="0 0 440 440" aria-hidden="true"></svg>
-      <div class="readout" id="readout" aria-live="polite">
-        <span class="readout-label" id="ro-label"></span>
-        <span class="readout-value" id="ro-value"></span>
-        <span class="readout-sub" id="ro-sub"></span>
-      </div>
+  <section class="panel span-12 hero" aria-labelledby="finding-h">
+    <div class="hero-copy">
+      <h1 class="eyebrow" id="finding-h">Around the clock, all seven days</h1>
+      <p class="finding-line" id="finding-line">Loading the latest readings.</p>
+      <p class="finding-note" id="finding-note"></p>
+      <div class="deltas" id="deltas"></div>
     </div>
-    <div class="key" id="dial-key"></div>
+    <div class="hero-dial">
+      <div class="dial" id="dial" tabindex="0" role="img" aria-label="Twenty-four hour dial">
+        <svg id="dial-svg" viewBox="0 0 440 440" aria-hidden="true"></svg>
+        <div class="readout" id="readout" aria-live="polite">
+          <span class="readout-label" id="ro-label"></span>
+          <span class="readout-value" id="ro-value"></span>
+          <span class="readout-sub" id="ro-sub"></span>
+        </div>
+      </div>
+      <p class="dial-caption"><span id="dial-h">The 24 hours</span><span id="dial-meta"></span></p>
+      <div class="key" id="dial-key"></div>
+    </div>
   </section>
 
   <section class="panel span-12 reco" aria-labelledby="reco-h">
