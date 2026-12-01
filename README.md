@@ -29,15 +29,17 @@ The default settings are heavy: three models at 288 questions a day each, 864 in
 
 Check Anthropic's terms for your plan before running this on a schedule.
 
-## Go live on monitor.symbai.studio
+## Live at monitor.symbai.studio
 
-The site is static (`site/`) and is hosted on Vercel. The probe runs on GitHub Actions and publishes its summary to the `data` branch, which the page reads directly, so new answers never need a redeploy. `vercel.json` tells Vercel to rebuild only when `site/` or `vercel.json` changes, so the answer commits every five minutes do not use up deployments.
+The site is static (`site/`) and hosted on Vercel (project `monitor`). It is deployed directly with `npm run deploy` (see `scripts/deploy-vercel.mjs`), so redeploy only when the site itself changes. New answers never need a redeploy: the workflow publishes the summary to the `data` branch, and the page reads it from there.
 
-1. In Vercel: Add New Project, import `symbiocene/monitor`, deploy. Then Settings, Domains, add `monitor.symbai.studio`. The DNS record (CNAME `monitor` to `cname.vercel-dns.com`) is already in place at Porkbun.
-2. Make the repository public. Scheduled runs are free only on a public repository, and the page reads its live data from the public `data` branch.
-3. Run `claude setup-token` on your own computer and add the token as a repository secret named `CLAUDE_CODE_OAUTH_TOKEN` (Settings, Secrets and variables, Actions).
+DNS at Porkbun: CNAME `monitor` to `cname.vercel-dns.com`.
 
-Until step 3 the site shows simulated sample data under a banner that says so. The first real reading replaces it within a few minutes, with no redeploy. If scheduled runs do not start by themselves, open Actions, Reading, Run workflow once.
+For live data the repository must be public (scheduled runs are free only on a public repository, and the page reads the public `data` branch), and it needs one secret:
+
+- Run `claude setup-token` on your own computer and add the token as a repository secret named `CLAUDE_CODE_OAUTH_TOKEN` (Settings, Secrets and variables, Actions).
+
+Until then the site shows simulated sample data under a banner that says so. The first real reading replaces it within a few minutes. If scheduled runs do not start by themselves, open Actions, Reading, Run workflow once.
 
 ## Email sign-up for "best hours"
 
@@ -100,7 +102,8 @@ Node 22 or later. No dependencies.
 | `site/` | The console: `index.html`, `app.css`, `app.js`, no build step |
 | `worker/` | The optional email sign-up endpoint |
 | `.github/workflows/reading.yml` | The five-minute schedule and the data publish |
-| `vercel.json` | Hosting settings: serve `site/`, rebuild only when the site changes |
+| `scripts/deploy-vercel.mjs` | Deploys `site/` to Vercel (`npm run deploy`) |
+| `vercel.json` | Settings if the Vercel project is ever linked to the repository |
 
 ## Reading the results honestly
 

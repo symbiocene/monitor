@@ -17,6 +17,7 @@
     "aggregate": "node scripts/aggregate.mjs",
     "simulate": "node scripts/simulate.mjs",
     "serve": "node scripts/serve.mjs",
-    "test": "node --test \"test/*.test.mjs\""
+    "test": "node --test \"test/*.test.mjs\"",
+    "deploy": "node scripts/deploy-vercel.mjs"
   }
 }
