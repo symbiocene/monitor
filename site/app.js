@@ -56,6 +56,7 @@
 
   const int = new Intl.NumberFormat('en-US');
   const signed = (v, places = 1) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(places)}`;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const hh = (hr) => `${String(((hr % 24) + 24) % 24).padStart(2, '0')}:00`;
 
   const METRICS = {
@@ -373,7 +374,7 @@
       if (sureTest(we, T_WEEKEND)) text += ` Weekends run ${Math.abs(we.d).toFixed(0)}% ${we.d > 0 ? 'faster' : 'slower'}.`;
       line.textContent = text;
     }
-    $('#finding-note').textContent = `${entry().label}, ${effortName()}, ${m.days.length} days, probed every hour of every day. Each hour is compared with the rest of the same day.`;
+    $('#finding-note').textContent = `${entry().label}, ${effortName()}, ${plural(m.days.length, 'day')}, probed every hour of every day. Each hour is compared with the rest of the same day.`;
 
     const host = $('#deltas');
     host.textContent = '';
@@ -492,7 +493,7 @@
     } else if (better) {
       quality = `Answers are ${better.d.toFixed(1)} points more accurate from ${stretch(better.from, better.len, off)} ${zone}.`;
       headline = `Best answers in ${tzPlace(state.tz)}: ${stretch(better.from, better.len, off)}`;
-    } else quality = `No hour gives better answers. Over ${m.days.length} days, every hour stayed within about ${typical.toFixed(0)} points of the rest of its day.`;
+    } else quality = `No hour gives better answers. Over ${plural(m.days.length, 'day')}, every hour stayed within about ${typical.toFixed(0)} points of the rest of its day.`;
     cards.unshift({ title: 'Answer quality', text: quality });
 
     const flaky = runsOf(hours.err).find((r) => r.sign > 0);
@@ -557,7 +558,7 @@
     $('#gate').hidden = open;
     $('#reco-body').hidden = !open;
     $('#reco-line').textContent = open ? rec.headline : `When is Claude at its best in ${tzPlace(state.tz)}?`;
-    $('#gate-pitch').textContent = `${model().days.length} days of readings, turned into the best and worst hours for speed, answer quality and reliability in your time zone, for ${entry().label} at ${effortName()}.`;
+    $('#gate-pitch').textContent = `${plural(model().days.length, 'day')} of readings, turned into the best and worst hours for speed, answer quality and reliability in your time zone, for ${entry().label} at ${effortName()}.`;
     const note = $('#gate-note');
     note.textContent = (d.signup && d.signup.consent) || 'We keep your email and time zone to send you an update when the best hours change. Unsubscribe any time.';
     if (d.signup && d.signup.privacyUrl) note.append(' ', h('a', { href: d.signup.privacyUrl, rel: 'noopener' }, 'Privacy'));
@@ -594,7 +595,8 @@
       strip.append(cell);
       if (i % 3 === 0) cell.append(h('span', { class: 'strip-time' }, clockAt(hr, rec.off)));
     });
-    strip.setAttribute('aria-label', `Speed for each hour of the day in ${rec.zone}, against the rest of the day. ${rec.cards.find((c) => c.title === 'Speed').text}`);
+    const speedCard = rec.cards.find((c) => c.title === 'Speed') || rec.cards[0];
+    strip.setAttribute('aria-label', `Speed for each hour of the day in ${rec.zone}, against the rest of the day. ${speedCard ? speedCard.text : ''}`);
     const key = $('#strip-key');
     key.textContent = '';
     key.append(
@@ -767,7 +769,7 @@
     const rest = () => {
       $('#ro-label').textContent = `${M.name} · all hours`;
       big(base);
-      $('#ro-sub').textContent = `${int.format(base ? base.n : 0)} ${state.metric === 'err' ? 'calls' : 'answers'} · ${m.days.length} days`;
+      $('#ro-sub').textContent = `${int.format(base ? base.n : 0)} ${state.metric === 'err' ? 'calls' : 'answers'} · ${plural(m.days.length, 'day')}`;
       hl.forEach((p) => p.classList.remove('on'));
     };
     const pickHour = (hr) => {
@@ -1344,7 +1346,7 @@
     const weekend = m.tests.weekend[state.metric];
     const have = [...parts.filter(Boolean), ...(weekend ? [weekend] : [])];
     $('#clock-h').textContent = `${M.name}: part of day against the rest of that day`;
-    $('#clock-meta').textContent = have.length ? `${m.days.length} days` : '';
+    $('#clock-meta').textContent = have.length ? `${plural(m.days.length, 'day')}` : '';
     if (!have.length) body.append(h('p', { class: 'empty-note' }, 'These comparisons appear after three full days of readings.'));
     const domain = have.length ? roomFor(M.domain, ...have.flatMap((x) => [x.lo, x.hi])) : M.domain;
     const row = (name, x, at, last) =>
@@ -1713,27 +1715,24 @@
 
   // ---- rendering ---------------------------------------------------------
 
+  // Draw one panel. If it fails, log it and keep drawing the rest.
+  function safely(fn) {
+    try {
+      fn();
+    } catch (err) {
+      console.error(`Monitor: ${fn.name} failed`, err);
+    }
+  }
+
   // The parts that change with every new answer.
   function paintLive() {
-    paintKpis();
-    paintFeed();
-    paintWeek();
-    renderDial();
-    renderSeries();
-    paintTasks();
-    renderEfforts();
-    renderStatus();
-    tick();
+    [paintKpis, paintFeed, paintWeek, renderDial, renderSeries, paintTasks, renderEfforts, renderStatus, tick].forEach(safely);
   }
 
   function renderAll() {
     const d = state.data;
     $('#sample-banner').hidden = !d.simulated;
-    renderControls();
-    renderFinding();
-    renderReco();
-    buildWeek();
-    renderClock();
+    [renderControls, renderFinding, renderReco, buildWeek, renderClock].forEach(safely);
     paintLive();
     $('#m-count').textContent = String(d.suite.questions);
     $('#method-meta').textContent = `every ${d.suite.slotMinutes || 5} min · 24 hours a day · 7 days a week`;
