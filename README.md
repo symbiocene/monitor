@@ -43,26 +43,19 @@ Until then the site shows simulated sample data under a banner that says so. The
 
 ## Email sign-up for "best hours"
 
-The Best hours panel turns the readings into advice for the visitor's time zone: the fastest and slowest stretches of their day, whether any hour gives better answers, and how much effort level matters. It says so plainly when the data shows no difference.
+The Best hours panel turns the readings into advice for the visitor's time zone: the fastest and slowest stretches of their day, whether any hour gives better answers, and how much effort level matters. It says so plainly when the data shows no difference. The advice sits behind an email form.
 
-With `signup.endpoint` empty, the panel is open to everyone. Give it an address and the advice sits behind an email form: the page posts `{ email, timezone, offsetMinutes, model, source, consent }` as JSON, and shows the advice when the address is saved. The advice is worked out in the browser from public data, so the form is a courtesy gate, not a lock.
+The form posts to `/api/subscribe`, a Vercel function in `api/` on the same project. Addresses go into the project's own Postgres database: the Vercel storage `monitor-signups` (Neon, free plan), table `monitor_subscribers`. Each row holds the address, time zone, model, where it was given, the exact wording shown beside the form (`signup.consent` in `monitor.config.json`), and an `unsubscribe_id`. Signing up again updates the row and keeps the first date. One network address gets ten tries in ten minutes, counted under a keyed digest that is not kept past the window. A hidden field catches scripts. Nothing is sent from here.
 
-`worker/subscribe.mjs` is a ready endpoint: a Cloudflare Worker that keeps one record per address in a Workers KV namespace, accepts posts only from the sites you list, limits each caller to a few sign-ups an hour, and records the wording the person saw. It sends nothing. It has unit tests but has not been deployed by its author.
+To read the list: Vercel, Storage, `monitor-signups`, Open in Neon, then
 
-```
-cd worker
-cp wrangler.toml.example wrangler.toml
-npx wrangler kv namespace create SUBSCRIBERS    # paste the id into wrangler.toml
-npx wrangler deploy                             # prints the Worker's address
+```sql
+SELECT email, timezone, created_at FROM monitor_subscribers WHERE unsubscribed_at IS NULL ORDER BY created_at;
 ```
 
-Put that address in `signup.endpoint` in `monitor.config.json`. To read the list: `npx wrangler kv key list --binding SUBSCRIBERS --prefix sub:`.
+Every email you send must carry the person's unsubscribe link, `https://monitor.symbai.studio/api/unsubscribe?id=<unsubscribe_id>`; the form promises it. Opening the link sets `unsubscribed_at`.
 
-Before collecting addresses:
-
-- `signup.consent` is the sentence shown under the form, and it is stored with each address. Make it say exactly what you will send. The default promises an update when the best hours change and an unsubscribe.
-- You need a way to send those emails and to honour unsubscribes. Nothing here does either.
-- Add a privacy page and put its address in `signup.privacyUrl`. Email and privacy law applies to a list like this; this README is not legal advice.
+The advice is worked out in the browser from public data, so the form is a courtesy gate, not a lock.
 
 ## Things to know
 
@@ -100,7 +93,7 @@ Node 22 or later. No dependencies.
 | `scripts/fetch-status.mjs` | Copies Anthropic's public status feed for the site |
 | `scripts/simulate.mjs` | Simulated sample data, flagged as such |
 | `site/` | The console: `index.html`, `app.css`, `app.js`, no build step |
-| `worker/` | The optional email sign-up endpoint |
+| `api/` | The email sign-up and unsubscribe functions (Vercel) |
 | `.github/workflows/reading.yml` | The five-minute schedule and the data publish |
 | `scripts/deploy-vercel.mjs` | Deploys `site/` to Vercel (`npm run deploy`) |
 | `vercel.json` | Settings if the Vercel project is ever linked to the repository |

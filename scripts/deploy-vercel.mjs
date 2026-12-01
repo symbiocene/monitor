@@ -38,14 +38,23 @@ if (project.status === 404) {
   if (!made.data.id) throw new Error(`Could not create the project: ${JSON.stringify(made.data.error)}`);
 }
 
+// The site's files go at the root; api/ holds the sign-up functions, which
+// Vercel builds with the one dependency listed below.
 const files = [];
-(function walk(dir) {
+function walk(dir, base, prefix = '') {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name);
-    if (statSync(full).isDirectory()) walk(full);
-    else files.push({ file: relative(SITE, full), data: readFileSync(full, 'utf8'), encoding: 'utf-8' });
+    if (statSync(full).isDirectory()) walk(full, base, prefix);
+    else files.push({ file: prefix + relative(base, full), data: readFileSync(full, 'utf8'), encoding: 'utf-8' });
   }
-})(SITE);
+}
+walk(SITE, SITE);
+walk(join(ROOT, 'api'), join(ROOT, 'api'), 'api/');
+files.push({
+  file: 'package.json',
+  encoding: 'utf-8',
+  data: JSON.stringify({ private: true, type: 'module', engines: { node: '22.x' }, dependencies: { '@neondatabase/serverless': '1.2.0' } }, null, 2),
+});
 files.push({ file: 'vercel.json', encoding: 'utf-8', data: JSON.stringify({ headers: [{ source: '/data/(.*)', headers: [{ key: 'cache-control', value: 'no-store' }] }] }) });
 
 const dep = await call('POST', '/v13/deployments?forceNew=1', { name: PROJECT, project: PROJECT, target: 'production', files, projectSettings: settings });

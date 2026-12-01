@@ -643,7 +643,11 @@
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ email, timezone: state.tz, offsetMinutes: tzOffsetMin(state.tz), model: entry().id, source: `${location.host}${location.pathname}`, consent: state.data.signup.consent }),
         });
-        if (!res.ok) throw new Error(String(res.status));
+        if (!res.ok) {
+          const said = await res.json().catch(() => null);
+          msg.textContent = (said && typeof said.error === 'string' && said.error) || 'That did not go through. Check your connection and try again.';
+          return;
+        }
         try {
           localStorage.setItem('monitor-unlocked', '1');
         } catch {

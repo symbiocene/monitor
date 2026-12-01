@@ -2,30 +2,49 @@
   "name": "Monitor",
   "siteUrl": "https://monitor.symbai.studio",
   "repoUrl": "https://github.com/symbiocene/monitor",
-
-  "models": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"],
-  "efforts": ["low", "medium", "high", "xhigh", "max"],
+  "models": [
+    "claude-fable-5-2",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5"
+  ],
+  "efforts": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+  ],
   "runner": "github-actions",
   "timeoutSeconds": 600,
-
   "schedule": {
     "slotMinutes": 5,
     "effortMode": "rotate"
   },
-
   "signup": {
-    "endpoint": "",
-    "consent": "We keep your email and time zone to send you an update when the best hours change. Unsubscribe any time.",
+    "endpoint": "https://monitor.symbai.studio/api/subscribe",
+    "consent": "We keep your email and time zone to email you when the best hours change. Each email has a one-click unsubscribe link.",
     "privacyUrl": ""
   },
-
-  "cliFlags": ["--safe-mode", "--no-session-persistence", "--disable-slash-commands"],
+  "cliFlags": [
+    "--safe-mode",
+    "--no-session-persistence",
+    "--disable-slash-commands"
+  ],
   "systemPrompt": "You are answering one self-contained reasoning question. Work it out yourself. Do not ask questions back.",
-
   "suite": {
     "seed": "monitor-2026-11",
-    "families": ["multiply", "trace", "register", "shuffle", "path", "count"],
-    "rungs": [3, 5],
+    "families": [
+      "multiply",
+      "trace",
+      "register",
+      "shuffle",
+      "path",
+      "count"
+    ],
+    "rungs": [
+      3,
+      5
+    ],
     "rungsByFamily": {},
     "instances": 1
   }
