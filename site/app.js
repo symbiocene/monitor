@@ -1749,8 +1749,22 @@
     $('#live-word').textContent = 'NO DATA';
   }
 
+  // Live data comes straight from the repository's data branch, so the site
+  // never needs redeploying for new answers. The copy shipped with the site
+  // is the fallback (the sample, until the first real reading).
+  const REMOTE = (() => {
+    const v = (document.querySelector('meta[name="monitor:data"]') || {}).content || '';
+    return /^https:\/\//.test(v) ? v.replace(/\/?$/, '/') : '';
+  })();
+  const remoteJson = (name) =>
+    fetch(`${REMOTE}${name}?t=${Math.floor(Date.now() / 60000)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
   async function load() {
     if (window.MONITOR_DATA) return window.MONITOR_DATA;
+    if (REMOTE) {
+      const live = await remoteJson('summary.json');
+      if (live && Array.isArray(live.models) && live.models.length) return live;
+    }
     const res = await fetch('data/summary.json', { cache: 'no-store' });
     if (!res.ok) throw new Error(`data/summary.json answered ${res.status}`);
     return res.json();
@@ -1759,7 +1773,9 @@
   // On the live site: look for new answers once a minute.
   async function poll() {
     try {
-      const latest = await fetch('data/latest.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const latest = REMOTE
+        ? await remoteJson('latest.json')
+        : await fetch('data/latest.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (latest && latest.generatedAt === state.data.generatedAt) {
         state.fetchFailed = false;
         return;
@@ -1842,8 +1858,16 @@
       renderSeries();
     }).observe($('#series'));
 
-    if (data.simulated) sampleLoop(true);
-    else {
+    if (data.simulated) {
+      sampleLoop(true);
+      // When the first real reading lands, switch over to it.
+      if (REMOTE && !window.MONITOR_DATA) {
+        setInterval(async () => {
+          const latest = await remoteJson('latest.json');
+          if (latest && latest.simulated === false) location.reload();
+        }, 120000);
+      }
+    } else {
       setInterval(poll, 60000);
       pollStatus();
       setInterval(pollStatus, 120000);

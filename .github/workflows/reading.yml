@@ -1,8 +1,9 @@
 name: Reading
 
-# Every five minutes: ask Claude the question that is due, save the answer,
-# rebuild the summary and publish the site. Each question in the set is asked
-# once an hour. A push that changes the site republishes it without a probe.
+# Every five minutes, around the clock: ask Claude the questions that are due,
+# save the answers to main, rebuild the summary and publish it to the `data`
+# branch, which the live site reads directly. Vercel hosts the site and
+# redeploys only when the site itself changes (see vercel.json).
 
 on:
   schedule:
@@ -10,33 +11,32 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - "site/**"
-      - "scripts/**"
-      - "probe/**"
-      - "monitor.config.json"
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
   group: monitor
   cancel-in-progress: false
 
 jobs:
+  check:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm test
+
   reading:
-    # Scheduled runs are free only on a public repository. While this one is
-    # private the job is skipped, so it uses no minutes. If scheduled runs do
-    # not start once the repository is public, or to run it while private, add
-    # a repository variable MONITOR_FORCE with the value true.
-    if: ${{ github.repository_visibility == 'public' || github.event.repository.private == false || vars.MONITOR_FORCE == 'true' }}
+    # Scheduled runs are free only on a public repository. To run while the
+    # repository is private, add a repository variable MONITOR_FORCE = true.
+    if: github.event_name != 'push' && (github.event.repository.private == false || vars.MONITOR_FORCE == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
 
@@ -44,12 +44,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check the code
-        if: github.event_name == 'push'
-        run: npm test
-
-      # Without the Claude token there is nothing to ask with. The site is
-      # still published, showing its sample data and the banner that says so.
+      # Without the Claude token there is nothing to ask with, so the run
+      # stops here and the site keeps showing its sample data.
       - name: Look for the Claude token
         id: token
         env:
@@ -63,22 +59,20 @@ jobs:
           fi
 
       - name: Install Claude Code
-        if: github.event_name != 'push' && steps.token.outputs.present == 'true'
+        if: steps.token.outputs.present == 'true'
         run: npm install -g @anthropic-ai/claude-code
 
       # Signs in with the Claude plan's own token, so a probe draws on the
       # plan's usage allowance and adds no API bill.
       - name: Ask what is due
-        if: github.event_name != 'push' && steps.token.outputs.present == 'true'
+        if: steps.token.outputs.present == 'true'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           DISABLE_AUTOUPDATER: "1"
         run: node probe/run.mjs
 
-      # Only the answer log is committed. The summary is rebuilt from it on
-      # every run and published with the site.
       - name: Save the answers
-        if: github.event_name != 'push' && steps.token.outputs.present == 'true'
+        if: steps.token.outputs.present == 'true'
         run: |
           git config user.name "monitor"
           git config user.email "monitor@users.noreply.github.com"
@@ -92,16 +86,23 @@ jobs:
           fi
 
       - name: Read Anthropic's status feed
+        if: steps.token.outputs.present == 'true'
         run: node scripts/fetch-status.mjs
 
       - name: Build the summary
+        if: steps.token.outputs.present == 'true'
         run: node scripts/aggregate.mjs
 
-      - uses: actions/configure-pages@v6
-
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: site
-
-      - id: deploy
-        uses: actions/deploy-pages@v5
+      # One commit, replaced every run, so the branch never grows.
+      - name: Publish the summary to the data branch
+        if: steps.token.outputs.present == 'true' && hashFiles('data/runs/*.jsonl') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out="$(mktemp -d)"
+          cp site/data/summary.json site/data/latest.json "$out/"
+          cd "$out"
+          git init -q -b data
+          git add summary.json latest.json
+          git -c user.name=monitor -c user.email=monitor@users.noreply.github.com commit -q -m "summary $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data

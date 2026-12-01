@@ -11,7 +11,7 @@ Every five minutes, 24 hours a day and seven days a week, a scheduled job:
 1. asks each model the one question that is due, through Claude Code's headless mode (`claude -p`), with tools switched off. The set has 12 questions, so each is asked once an hour. Out of the box it probes Claude Fable 5.2, Claude Opus 5.5 and Claude Sonnet 5.5;
 2. grades the answer with plain code, since every question has one exact answer;
 3. appends one line to `data/runs/<date>.jsonl` and commits it;
-4. rebuilds the summary from the whole log and publishes the site.
+4. rebuilds the summary from the whole log and publishes it to the `data` branch, which the live site reads.
 
 A late or skipped run catches up on the questions it missed in that hour.
 
@@ -31,17 +31,13 @@ Check Anthropic's terms for your plan before running this on a schedule.
 
 ## Go live on monitor.symbai.studio
 
-The code lives in `symbiocene/monitor`. The repository starts private, and while it is private the scheduled job skips itself, because scheduled runs are free only on a public repository.
+The site is static (`site/`) and is hosted on Vercel. The probe runs on GitHub Actions and publishes its summary to the `data` branch, which the page reads directly, so new answers never need a redeploy. `vercel.json` tells Vercel to rebuild only when `site/` or `vercel.json` changes, so the answer commits every five minutes do not use up deployments.
 
-1. Make the repository public: Settings, General, Danger Zone, Change repository visibility.
-2. On your own computer, run `claude setup-token` and copy the token it prints. It lasts one year.
-3. In the repository, open Settings, Secrets and variables, Actions, and add a repository secret named `CLAUDE_CODE_OAUTH_TOKEN` with that token.
-4. Open Settings, Pages. Set the source to **GitHub Actions**. Under Custom domain enter `monitor.symbai.studio` and save.
-5. Where the DNS for `symbai.studio` is managed (Porkbun), add a record: type `CNAME`, host `monitor`, answer `symbiocene.github.io`. Add it only after step 4, so nobody else can claim the name in the gap. If the zone is proxied through Cloudflare, leave this record unproxied so GitHub can issue the certificate.
-6. Open the Actions tab, pick **Reading**, and run it once by hand. From then on it runs every five minutes. If the scheduled runs do not start by themselves, add a repository variable `MONITOR_FORCE` with the value `true` under Settings, Secrets and variables, Actions, Variables.
-7. When GitHub shows the certificate is ready, tick Enforce HTTPS under Settings, Pages.
+1. In Vercel: Add New Project, import `symbiocene/monitor`, deploy. Then Settings, Domains, add `monitor.symbai.studio`. The DNS record (CNAME `monitor` to `cname.vercel-dns.com`) is already in place at Porkbun.
+2. Make the repository public. Scheduled runs are free only on a public repository, and the page reads its live data from the public `data` branch.
+3. Run `claude setup-token` on your own computer and add the token as a repository secret named `CLAUDE_CODE_OAUTH_TOKEN` (Settings, Secrets and variables, Actions).
 
-Until the token is added the job still publishes the site, showing simulated sample data under a banner that says so. The first real answer replaces it.
+Until step 3 the site shows simulated sample data under a banner that says so. The first real reading replaces it within a few minutes, with no redeploy. If scheduled runs do not start by themselves, open Actions, Reading, Run workflow once.
 
 ## Email sign-up for "best hours"
 
@@ -103,7 +99,8 @@ Node 22 or later. No dependencies.
 | `scripts/simulate.mjs` | Simulated sample data, flagged as such |
 | `site/` | The console: `index.html`, `app.css`, `app.js`, no build step |
 | `worker/` | The optional email sign-up endpoint |
-| `.github/workflows/reading.yml` | The five-minute schedule and the deploy |
+| `.github/workflows/reading.yml` | The five-minute schedule and the data publish |
+| `vercel.json` | Hosting settings: serve `site/`, rebuild only when the site changes |
 
 ## Reading the results honestly
 
